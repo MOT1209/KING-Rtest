@@ -8,39 +8,18 @@ using KINGRecorder.Core.Models;
 
 namespace KINGRecorder.Recording.Stubs;
 
-public sealed class UnavailableVideoCompositor : IVideoCompositor
-{
-    public void Initialize(int outputWidth, int outputHeight)
-    {
-        throw new NotSupportedException("Direct3D 11 Video Compositor is scheduled for Phase 2 implementation.");
-    }
-
-    public IntPtr Composite(IntPtr screenSurface, IntPtr? webcamSurface, WebcamOverlaySettings overlaySettings)
-    {
-        throw new NotSupportedException("Direct3D 11 Video Compositor is scheduled for Phase 2 implementation.");
-    }
-
-    public void Dispose()
-    {
-    }
-}
-
 public sealed class UnavailableWebcamService : IWebcamService
 {
-#pragma warning disable CS0067
-    public event EventHandler<WebcamFrameEventArgs>? WebcamFrameArrived;
-#pragma warning restore CS0067
-
     public bool IsPreviewing => false;
 
-    public Task<IReadOnlyList<CameraInfo>> GetAvailableCamerasAsync(CancellationToken ct = default)
-    {
-        throw new NotSupportedException("Webcam capture is scheduled for Phase 2 implementation.");
-    }
+    public KINGRecorder.Core.Media.CapturedImage? LatestFrame => null;
+
+    public Task<IReadOnlyList<CameraInfo>> GetAvailableCamerasAsync(CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<CameraInfo>>(Array.Empty<CameraInfo>());
 
     public Task StartCameraAsync(string? deviceId = null, CancellationToken ct = default)
     {
-        throw new NotSupportedException("Webcam capture is scheduled for Phase 2 implementation.");
+        throw new NotSupportedException("No webcam service is registered in this composition.");
     }
 
     public Task StopCameraAsync(CancellationToken ct = default)

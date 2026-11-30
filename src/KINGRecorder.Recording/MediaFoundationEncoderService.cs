@@ -44,6 +44,7 @@ public sealed class MediaFoundationEncoderService : IEncoderService
     private const int AacBytesPerSecond = 16000;
 
     private readonly ILogger<MediaFoundationEncoderService> _logger;
+    private readonly IVideoCompositor _compositor;
     private readonly object _sync = new();
 
     private bool _mediaFoundationStarted;
@@ -68,9 +69,10 @@ public sealed class MediaFoundationEncoderService : IEncoderService
     private Texture2D? _staging;
     private IntPtr _stagingDevice;
 
-    public MediaFoundationEncoderService(ILogger<MediaFoundationEncoderService> logger)
+    public MediaFoundationEncoderService(ILogger<MediaFoundationEncoderService> logger, IVideoCompositor compositor)
     {
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _compositor = compositor ?? throw new ArgumentNullException(nameof(compositor));
     }
 
     public Task InitializeAsync(string outputPath, int width, int height, int fps, int bitrateBps, bool includeAudio, CancellationToken ct = default)
@@ -429,6 +431,15 @@ public sealed class MediaFoundationEncoderService : IEncoderService
         finally
         {
             context.UnmapSubresource(_staging!, 0);
+        }
+
+        try
+        {
+            // Overlays (the webcam picture-in-picture) are drawn on the system-memory copy of the frame.
+            _compositor.ComposeInto(new Span<byte>((byte*)destination, bufferLength), _width, _height, stride);
+        }
+        finally
+        {
             buffer.Unlock();
         }
 

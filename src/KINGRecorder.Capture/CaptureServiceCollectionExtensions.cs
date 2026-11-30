@@ -22,6 +22,7 @@ public static class CaptureServiceCollectionExtensions
 
         services.TryAddSingleton<Direct3D11CaptureEngine>();
         services.TryAddSingleton<IScreenCaptureService>(static provider => provider.GetRequiredService<Direct3D11CaptureEngine>());
+        services.TryAddSingleton<IWebcamService, Webcam.MediaCaptureWebcamService>();
 
         return services;
     }

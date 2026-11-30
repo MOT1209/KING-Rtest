@@ -97,6 +97,19 @@ public sealed class RecordingPipelineWiringTests : IDisposable
         Assert.True(File.Exists(_encoder.OutputPath));
     }
 
+    [Fact]
+    public async Task Recording_StartsTheOverlayWithTheFrameSize_AndStopsItOnStop()
+    {
+        _capture.CaptureSize = new Size(1280, 720);
+        using var engine = CreateEngine();
+
+        await engine.StartRecordingAsync(TestRecordingOptions.Create(_outputDirectory));
+        Assert.Equal(1, _compositor.StartCount);
+
+        await engine.StopRecordingAsync();
+        Assert.Equal(1, _compositor.StopCount);
+    }
+
     [Theory]
     [InlineData(1920, 1080, 60, VideoQuality.High, 14_929_920)]
     [InlineData(1920, 1080, 30, VideoQuality.Low, 3_110_400)]

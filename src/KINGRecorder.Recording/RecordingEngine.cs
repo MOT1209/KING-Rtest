@@ -42,7 +42,8 @@ namespace KINGRecorder.Recording;
 /// Pipeline (Phase 4.1): the capture source reports the frame size, the encoder is opened with it, then screen
 /// and audio capture start and feed the encoder directly. Limitations expressed in code rather than in comments:
 /// <list type="bullet">
-/// <item><description>The webcam compositor is not implemented (Phase 2); the registered compositor is unused.</description></item>
+/// <item><description>The webcam overlay (<see cref="IVideoCompositor"/>) is drawn by the encoder on each frame; a camera that
+/// cannot be opened disables the overlay instead of failing the recording.</description></item>
 /// <item><description>Pause/resume remove the paused interval from the file timeline (see <see cref="Timeline.PauseTimeline"/>).</description></item>
 /// <item><description><see cref="DurationUpdated"/> ticks once per second while recording and once more with
 /// the final duration when a session is stopped.</description></item>
@@ -101,6 +102,7 @@ public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
     private bool _encoderStarted;
     private bool _captureStarted;
     private bool _audioStarted;
+    private bool _compositorStarted;
 
     private int _state = (int)RecordingState.Idle;
     private int _lifecycle = LifecycleRunning;
@@ -240,6 +242,7 @@ public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
             _encoderStarted = false;
             _captureStarted = false;
             _audioStarted = false;
+            _compositorStarted = false;
 
             SetState(RecordingState.Initializing);
 
@@ -282,6 +285,10 @@ public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
                     linkedCancellation.Token).ConfigureAwait(false);
                 _encoderStarted = true;
                 session.RegisterCreatedFile(session.OutputPath);
+
+                // The webcam overlay disables itself (logged) when the camera cannot be opened.
+                _compositorStarted = true;
+                await _compositor.StartAsync(options.WebcamSettings, frameSize.Width, frameSize.Height, linkedCancellation.Token).ConfigureAwait(false);
 
                 // Subscribe before starting so the first frame (often the only one of a static screen) is kept.
                 _screenCapture.FrameArrived += OnCaptureFrameArrived;
@@ -456,6 +463,12 @@ public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
                     _audioCapture.AudioDataAvailable -= OnAudioDataArrived;
                     await _audioCapture.StopAsync(linkedCancellation.Token).ConfigureAwait(false);
                     _audioStarted = false;
+                }
+
+                if (_compositorStarted)
+                {
+                    await _compositor.StopAsync(linkedCancellation.Token).ConfigureAwait(false);
+                    _compositorStarted = false;
                 }
 
                 if (_encoderStarted)
@@ -730,6 +743,20 @@ public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
             _audioStarted = false;
         }
 
+        if (_compositorStarted)
+        {
+            try
+            {
+                await _compositor.StopAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Webcam overlay stop failed during session cleanup.");
+            }
+
+            _compositorStarted = false;
+        }
+
         if (_encoderStarted)
         {
             try
@@ -827,6 +854,7 @@ public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
         _encoderStarted = false;
         _captureStarted = false;
         _audioStarted = false;
+        _compositorStarted = false;
     }
 
     /// <summary>

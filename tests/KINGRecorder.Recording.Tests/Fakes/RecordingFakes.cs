@@ -256,11 +256,32 @@ internal sealed class FakeVideoCompositor : IVideoCompositor
 {
     public bool IsDisposed { get; private set; }
 
-    public void Initialize(int outputWidth, int outputHeight)
+    public bool IsActive { get; private set; }
+
+    public int StartCount { get; private set; }
+
+    public int StopCount { get; private set; }
+
+    public WebcamOverlaySettings? Settings { get; private set; }
+
+    public Task StartAsync(WebcamOverlaySettings settings, int frameWidth, int frameHeight, CancellationToken ct = default)
+    {
+        StartCount++;
+        Settings = settings;
+        IsActive = settings.IsEnabled;
+        return Task.CompletedTask;
+    }
+
+    public void ComposeInto(Span<byte> bgraFrame, int width, int height, int stride)
     {
     }
 
-    public IntPtr Composite(IntPtr screenSurface, IntPtr? webcamSurface, WebcamOverlaySettings overlaySettings) => IntPtr.Zero;
+    public Task StopAsync(CancellationToken ct = default)
+    {
+        StopCount++;
+        IsActive = false;
+        return Task.CompletedTask;
+    }
 
     public void Dispose() => IsDisposed = true;
 }
@@ -283,4 +304,43 @@ internal static class TestRecordingOptions
         Quality: VideoQuality.High,
         Acceleration: HardwareAccelerationMode.Auto,
         OutputDirectory: outputDirectory);
+}
+
+internal sealed class FakeWebcamService : IWebcamService
+{
+    public bool IsPreviewing { get; private set; }
+
+    public Exception? StartFailure { get; set; }
+
+    public int StartCount { get; private set; }
+
+    public int StopCount { get; private set; }
+
+    public KINGRecorder.Core.Media.CapturedImage? LatestFrame { get; set; }
+
+    public Task<IReadOnlyList<CameraInfo>> GetAvailableCamerasAsync(CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<CameraInfo>>(new[] { new CameraInfo("cam-1", "Fake camera") });
+
+    public Task StartCameraAsync(string? deviceId = null, CancellationToken ct = default)
+    {
+        StartCount++;
+        if (StartFailure is not null)
+        {
+            throw StartFailure;
+        }
+
+        IsPreviewing = true;
+        return Task.CompletedTask;
+    }
+
+    public Task StopCameraAsync(CancellationToken ct = default)
+    {
+        StopCount++;
+        IsPreviewing = false;
+        return Task.CompletedTask;
+    }
+
+    public void Dispose()
+    {
+    }
 }

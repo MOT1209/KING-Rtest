@@ -44,11 +44,17 @@ public interface IScreenCaptureService : IDisposable
 
 public interface IWebcamService : IDisposable
 {
-    event EventHandler<WebcamFrameEventArgs>? WebcamFrameArrived;
     bool IsPreviewing { get; }
+
     Task<IReadOnlyList<CameraInfo>> GetAvailableCamerasAsync(CancellationToken ct = default);
+
+    /// <summary>Opens the camera (the first one when <paramref name="deviceId"/> is null) and starts delivering frames.</summary>
     Task StartCameraAsync(string? deviceId = null, CancellationToken ct = default);
+
     Task StopCameraAsync(CancellationToken ct = default);
+
+    /// <summary>The most recent camera frame (BGRA), or null before the first frame. The instance is never mutated.</summary>
+    Media.CapturedImage? LatestFrame { get; }
 }
 
 public interface IAudioCaptureService : IDisposable
@@ -65,10 +71,24 @@ public interface IAudioCaptureService : IDisposable
     Task StopAsync(CancellationToken ct = default);
 }
 
+/// <summary>
+/// Draws overlays (the webcam picture-in-picture) onto each encoded frame.
+/// </summary>
 public interface IVideoCompositor : IDisposable
 {
-    void Initialize(int outputWidth, int outputHeight);
-    IntPtr Composite(IntPtr screenSurface, IntPtr? webcamSurface, WebcamOverlaySettings overlaySettings);
+    /// <summary>True while an overlay is active for the current recording.</summary>
+    bool IsActive { get; }
+
+    /// <summary>
+    /// Prepares the overlays for a recording of <paramref name="frameWidth"/> x <paramref name="frameHeight"/>. A camera
+    /// that cannot be opened disables the overlay (logged) instead of failing the recording.
+    /// </summary>
+    Task StartAsync(WebcamOverlaySettings settings, int frameWidth, int frameHeight, CancellationToken ct = default);
+
+    /// <summary>Draws the overlays into a BGRA frame in place. Called by the encoder for every frame.</summary>
+    void ComposeInto(Span<byte> bgraFrame, int width, int height, int stride);
+
+    Task StopAsync(CancellationToken ct = default);
 }
 
 public interface IEncoderService : IDisposable
@@ -145,18 +165,6 @@ public class FrameArrivedEventArgs : EventArgs
     {
         TexturePointer = texturePointer;
         SourceRegion = sourceRegion;
-        Timestamp = timestamp;
-    }
-}
-
-public class WebcamFrameEventArgs : EventArgs
-{
-    public IntPtr SurfacePointer { get; }
-    public TimeSpan Timestamp { get; }
-
-    public WebcamFrameEventArgs(IntPtr surfacePointer, TimeSpan timestamp)
-    {
-        SurfacePointer = surfacePointer;
         Timestamp = timestamp;
     }
 }
