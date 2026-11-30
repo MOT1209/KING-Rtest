@@ -39,6 +39,7 @@ public sealed partial class MainWindow : Window
         var appWindow = WindowHost.AppWindowOf(this);
         appWindow.Title = "KING RECORDER — Professional Screen Recording Studio";
         appWindow.Resize(new Windows.Graphics.SizeInt32(1280, 860));
+        WindowHost.ApplyIcon(this);
 
         // Language: text, right-to-left layout and the texts used outside XAML.
         ApplyLanguage();
