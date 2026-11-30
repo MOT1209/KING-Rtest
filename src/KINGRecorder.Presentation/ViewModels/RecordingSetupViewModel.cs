@@ -68,6 +68,7 @@ public sealed partial class RecordingSetupViewModel : ObservableObject, IDisposa
     [ObservableProperty] private int _frameRateIndex;
     [ObservableProperty] private int _qualityIndex;
     [ObservableProperty] private bool _captureCursor;
+    [ObservableProperty] private bool _useGpuEncoding;
     [ObservableProperty] private int _countdownIndex;
     [ObservableProperty] private string _outputDirectory = string.Empty;
 
@@ -201,6 +202,7 @@ public sealed partial class RecordingSetupViewModel : ObservableObject, IDisposa
             FrameRateIndex = options.FrameRate == VideoFrameRate.Fps30 ? 0 : 1;
             QualityIndex = (int)options.Quality;
             CaptureCursor = options.CaptureCursor;
+            UseGpuEncoding = options.UseGpuEncoding;
             CountdownIndex = Math.Max(0, CountdownChoices.ToList().IndexOf(options.CountdownSeconds));
             OutputDirectory = options.OutputDirectory;
 
@@ -266,6 +268,7 @@ public sealed partial class RecordingSetupViewModel : ObservableObject, IDisposa
             FrameRate = FrameRateIndex == 0 ? VideoFrameRate.Fps30 : VideoFrameRate.Fps60,
             Quality = (VideoQuality)Math.Clamp(QualityIndex, 0, 2),
             CaptureCursor = CaptureCursor,
+            UseGpuEncoding = UseGpuEncoding,
             CountdownSeconds = CountdownChoices[Math.Clamp(CountdownIndex, 0, CountdownChoices.Count - 1)],
             OutputDirectory = string.IsNullOrWhiteSpace(OutputDirectory) ? current.OutputDirectory : OutputDirectory.Trim(),
             WebcamSettings = webcam,

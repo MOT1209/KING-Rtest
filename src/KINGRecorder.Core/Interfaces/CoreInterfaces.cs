@@ -94,10 +94,10 @@ public interface IVideoCompositor : IDisposable
 public interface IEncoderService : IDisposable
 {
     /// <summary>
-    /// Opens the output file. Video is H.264 at <paramref name="width"/> x <paramref name="height"/>; when
-    /// <paramref name="includeAudio"/> is true an AAC track fed by <see cref="WriteAudioSample"/> is added.
+    /// Opens the output file described by <paramref name="settings"/>: H.264 video, plus an AAC track fed by
+    /// <see cref="WriteAudioSample"/> when <see cref="EncoderSettings.IncludeAudio"/> is set.
     /// </summary>
-    Task InitializeAsync(string outputPath, int width, int height, int fps, int bitrateBps, bool includeAudio, CancellationToken ct = default);
+    Task InitializeAsync(EncoderSettings settings, CancellationToken ct = default);
 
     /// <summary>
     /// Encodes one frame. <paramref name="texturePointer"/> is an <c>ID3D11Texture2D*</c> in BGRA format that is only
@@ -122,6 +122,22 @@ public interface IEncoderService : IDisposable
     void Resume();
 
     Task FinalizeAsync(CancellationToken ct = default);
+}
+
+/// <summary>What the encoder produces.</summary>
+/// <param name="OutputPath">The MP4 file to write.</param>
+/// <param name="Width">Even frame width in pixels.</param>
+/// <param name="Height">Even frame height in pixels.</param>
+/// <param name="Fps">Target frame rate.</param>
+/// <param name="BitrateBps">H.264 bitrate.</param>
+/// <param name="IncludeAudio">Whether an AAC audio track is written.</param>
+public sealed record EncoderSettings(string OutputPath, int Width, int Height, int Fps, int BitrateBps, bool IncludeAudio)
+{
+    /// <summary>
+    /// Experimental: hand frames to Media Foundation as GPU surfaces (no CPU read-back). Overlays are not drawn in
+    /// this mode, and the encoder falls back to the CPU path if the GPU path cannot be set up.
+    /// </summary>
+    public bool UseGpuSurfaces { get; init; }
 }
 
 public interface IRecordingEngine : IDisposable, IAsyncDisposable

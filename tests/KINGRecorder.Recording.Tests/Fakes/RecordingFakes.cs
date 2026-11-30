@@ -183,13 +183,17 @@ internal sealed class FakeEncoderService : IEncoderService
 
     public bool IncludeAudio { get; private set; }
 
-    public async Task InitializeAsync(string outputPath, int width, int height, int fps, int bitrateBps, bool includeAudio, CancellationToken ct = default)
+    public EncoderSettings? Settings { get; private set; }
+
+    public async Task InitializeAsync(EncoderSettings settings, CancellationToken ct = default)
     {
         InitializeCount++;
+        Settings = settings;
+        var outputPath = settings.OutputPath;
         OutputPath = outputPath;
-        Width = width;
-        Height = height;
-        IncludeAudio = includeAudio;
+        Width = settings.Width;
+        Height = settings.Height;
+        IncludeAudio = settings.IncludeAudio;
 
         InitializationEntered.TrySetResult();
 

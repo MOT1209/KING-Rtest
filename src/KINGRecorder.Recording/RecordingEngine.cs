@@ -275,14 +275,18 @@ public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
                 var frameSize = _screenCapture.ResolveCaptureSize(options);
                 var fps = (int)options.FrameRate;
                 var includeAudio = options.CaptureMicrophone || options.CaptureSystemAudio;
-                await _encoder.InitializeAsync(
+                var encoderSettings = new EncoderSettings(
                     session.OutputPath,
                     frameSize.Width,
                     frameSize.Height,
                     fps,
                     EstimateBitrate(frameSize.Width, frameSize.Height, fps, options.Quality),
-                    includeAudio,
-                    linkedCancellation.Token).ConfigureAwait(false);
+                    includeAudio)
+                {
+                    // Overlays are drawn on the CPU copy, so the zero-copy GPU path is only used without the webcam.
+                    UseGpuSurfaces = options.UseGpuEncoding && !options.WebcamSettings.IsEnabled,
+                };
+                await _encoder.InitializeAsync(encoderSettings, linkedCancellation.Token).ConfigureAwait(false);
                 _encoderStarted = true;
                 session.RegisterCreatedFile(session.OutputPath);
 

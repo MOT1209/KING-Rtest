@@ -97,6 +97,25 @@ public sealed class RecordingPipelineWiringTests : IDisposable
         Assert.True(File.Exists(_encoder.OutputPath));
     }
 
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, false)]
+    public async Task GpuSurfaces_AreOnlyUsedWhenRequestedAndNoOverlayIsDrawn(bool gpuRequested, bool webcamEnabled, bool expected)
+    {
+        using var engine = CreateEngine();
+        var options = TestRecordingOptions.Create(_outputDirectory);
+        options = options with
+        {
+            UseGpuEncoding = gpuRequested,
+            WebcamSettings = options.WebcamSettings with { IsEnabled = webcamEnabled },
+        };
+
+        await engine.StartRecordingAsync(options);
+
+        Assert.Equal(expected, _encoder.Settings!.UseGpuSurfaces);
+    }
+
     [Fact]
     public async Task Recording_StartsTheOverlayWithTheFrameSize_AndStopsItOnStop()
     {

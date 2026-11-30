@@ -764,15 +764,37 @@ public sealed class Direct3D11CaptureEngine : IScreenCaptureService, IAsyncDispo
         return primary;
     }
 
+    /// <summary>
+    /// Creates the capture device. Video support and multithread protection let Media Foundation encode the
+    /// captured surfaces directly on this device (zero-copy GPU mode); adapters without video support still work
+    /// for capture and the CPU encoding path.
+    /// </summary>
     private static ID3D11Device CreateD3d11Device()
     {
-        D3D11.D3D11CreateDevice(
+        var featureLevels = new[] { FeatureLevel.Level_11_1, FeatureLevel.Level_11_0 };
+        var result = D3D11.D3D11CreateDevice(
             IntPtr.Zero,
             DriverType.Hardware,
-            DeviceCreationFlags.BgraSupport,
-            new[] { FeatureLevel.Level_11_1, FeatureLevel.Level_11_0 },
-            out var device).CheckError();
-        return device!;
+            DeviceCreationFlags.BgraSupport | DeviceCreationFlags.VideoSupport,
+            featureLevels,
+            out var device);
+
+        if (result.Failure || device is null)
+        {
+            D3D11.D3D11CreateDevice(
+                IntPtr.Zero,
+                DriverType.Hardware,
+                DeviceCreationFlags.BgraSupport,
+                featureLevels,
+                out device).CheckError();
+        }
+
+        using (var multithread = device!.QueryInterfaceOrNull<ID3D11Multithread>())
+        {
+            multithread?.SetMultithreadProtected(true);
+        }
+
+        return device;
     }
 
     private static IDirect3DDevice CreateWinRtDevice(ID3D11Device d3dDevice)

@@ -72,6 +72,11 @@ public record RecordingOptions(
     /// <summary>Seconds counted down before a recording starts (0 starts immediately).</summary>
     public int CountdownSeconds { get; init; } = 3;
 
+    /// <summary>
+    /// Experimental zero-copy GPU encoding (frames stay on the GPU). Ignored while the webcam overlay is on.
+    /// </summary>
+    public bool UseGpuEncoding { get; init; }
+
     /// <summary>User-interface language code ("en" or "ar").</summary>
     public string Language { get; init; } = "en";
 }

@@ -42,6 +42,7 @@ public sealed partial class LocalizedStrings : ObservableObject
         ["QualityMedium"] = "Medium",
         ["QualityHigh"] = "High",
         ["CaptureCursor"] = "Record mouse cursor",
+        ["GpuEncoding"] = "GPU encoding (experimental, without webcam overlay)",
         ["CountdownLabel"] = "Countdown",
         ["OutputFolderLabel"] = "Save to",
         ["Start"] = "Start",
@@ -105,6 +106,7 @@ public sealed partial class LocalizedStrings : ObservableObject
         ["QualityMedium"] = "متوسطة",
         ["QualityHigh"] = "عالية",
         ["CaptureCursor"] = "تسجيل مؤشر الفأرة",
+        ["GpuEncoding"] = "الترميز عبر كرت الشاشة (تجريبي، بدون الكاميرا)",
         ["CountdownLabel"] = "العد التنازلي",
         ["OutputFolderLabel"] = "الحفظ في",
         ["Start"] = "ابدأ",
@@ -236,6 +238,8 @@ public sealed partial class LocalizedStrings : ObservableObject
     public string QualityHigh => Get(nameof(QualityHigh));
 
     public string CaptureCursor => Get(nameof(CaptureCursor));
+
+    public string GpuEncoding => Get(nameof(GpuEncoding));
 
     public string CountdownLabel => Get(nameof(CountdownLabel));
 

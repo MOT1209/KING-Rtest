@@ -34,7 +34,7 @@ public sealed class UnavailableWebcamService : IWebcamService
 
 public sealed class UnavailableEncoderService : IEncoderService
 {
-    public Task InitializeAsync(string outputPath, int width, int height, int fps, int bitrateBps, bool includeAudio, CancellationToken ct = default)
+    public Task InitializeAsync(EncoderSettings settings, CancellationToken ct = default)
     {
         throw new NotSupportedException("Media Foundation H.264 Encoder is scheduled for Phase 4 implementation.");
     }
