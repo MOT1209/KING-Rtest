@@ -91,7 +91,6 @@ KINGRecorder.sln
 │   ├── FINAL_ENGINEERING_AUDIT.md          # Earlier audit (see its Phase 0.2 correction note)
 │   └── PHASE_0_1*_REPORT.md
 ├── .github/workflows/windows-build.yml     # Windows CI (green on phase-0.2.1-lifecycle-hardening)
-└── prototype/                              # Preserved React prototype (not part of the product build)
 ```
 
 ---
