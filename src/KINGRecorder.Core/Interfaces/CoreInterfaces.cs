@@ -46,7 +46,7 @@ public interface IWebcamService : IDisposable
 {
     event EventHandler<WebcamFrameEventArgs>? WebcamFrameArrived;
     bool IsPreviewing { get; }
-    Task<IReadOnlyList<string>> GetAvailableCamerasAsync(CancellationToken ct = default);
+    Task<IReadOnlyList<CameraInfo>> GetAvailableCamerasAsync(CancellationToken ct = default);
     Task StartCameraAsync(string? deviceId = null, CancellationToken ct = default);
     Task StopCameraAsync(CancellationToken ct = default);
 }
@@ -54,6 +54,10 @@ public interface IWebcamService : IDisposable
 public interface IAudioCaptureService : IDisposable
 {
     event EventHandler<AudioDataEventArgs>? AudioDataAvailable;
+
+    /// <summary>Peak levels (0..1) of each source after gain, raised about 20 times per second while capturing.</summary>
+    event EventHandler<AudioLevelsEventArgs>? LevelsUpdated;
+
     bool IsCapturing { get; }
     Task<IReadOnlyList<AudioDeviceInfo>> GetMicrophonesAsync(CancellationToken ct = default);
     Task StartAsync(bool captureMic, string? micId, float micVol, bool captureSystem, float sysVol, CancellationToken ct = default);
@@ -178,6 +182,19 @@ public class AudioDataEventArgs : EventArgs
         Buffer = buffer;
         BytesRecorded = bytesRecorded;
         Timestamp = timestamp;
+    }
+}
+
+/// <summary>Peak levels (0..1) of the microphone and system audio since the previous report.</summary>
+public class AudioLevelsEventArgs : EventArgs
+{
+    public float MicrophonePeak { get; }
+    public float SystemPeak { get; }
+
+    public AudioLevelsEventArgs(float microphonePeak, float systemPeak)
+    {
+        MicrophonePeak = microphonePeak;
+        SystemPeak = systemPeak;
     }
 }
 

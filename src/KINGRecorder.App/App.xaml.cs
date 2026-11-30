@@ -1,4 +1,6 @@
+using System;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.UI.Xaml;
 using KINGRecorder.Presentation.ViewModels;
 
@@ -13,17 +15,36 @@ public partial class App : Application
         this.InitializeComponent();
     }
 
-    protected override void OnLaunched(LaunchActivatedEventArgs args)
+    protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
-        var viewModel = Program.Services.GetRequiredService<MainViewModel>();
-        var window = new MainWindow(viewModel);
+        var services = Program.Services;
+        var viewModel = services.GetRequiredService<MainViewModel>();
 
-        // Unsubscribe the ViewModel from engine events when the window closes so a transient
-        // ViewModel cannot keep the singleton engine alive after shutdown.
-        window.Closed += (_, _) => viewModel.Dispose();
+        // The setup and library screens work on the same MainViewModel instance as the window.
+        var setup = ActivatorUtilities.CreateInstance<RecordingSetupViewModel>(services, viewModel);
+        var library = ActivatorUtilities.CreateInstance<LibraryViewModel>(services, viewModel);
+        var window = new MainWindow(viewModel, setup, library, services.GetRequiredService<ILogger<MainWindow>>());
+
+        // Unsubscribe the ViewModels from engine and audio events when the window closes so they cannot keep
+        // the singleton services alive after shutdown.
+        window.Closed += (_, _) =>
+        {
+            setup.Dispose();
+            viewModel.Dispose();
+        };
 
         _mainWindow = window;
         window.Activate();
-        _ = viewModel.InitializeAsync();
+
+        try
+        {
+            await viewModel.InitializeAsync();
+            await setup.InitializeAsync();
+            await library.RefreshAsync();
+        }
+        catch (Exception ex)
+        {
+            services.GetService<ILogger<App>>()?.LogError(ex, "Initializing the main window failed.");
+        }
     }
 }

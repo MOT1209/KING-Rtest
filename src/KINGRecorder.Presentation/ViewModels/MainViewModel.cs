@@ -9,6 +9,7 @@ using KINGRecorder.Core.Interfaces;
 using KINGRecorder.Core.Models;
 using KINGRecorder.Infrastructure;
 using KINGRecorder.Presentation.Dispatching;
+using KINGRecorder.Presentation.Localization;
 
 namespace KINGRecorder.Presentation.ViewModels;
 
@@ -56,6 +57,37 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private string? _errorMessage;
 
+    /// <summary>Localized state name shown in the status line.</summary>
+    [ObservableProperty]
+    private string _statusText = string.Empty;
+
+    /// <summary>Countdown text shown before a recording starts ("Starting in 3"); empty otherwise.</summary>
+    [ObservableProperty]
+    private string _countdownText = string.Empty;
+
+    [ObservableProperty]
+    private bool _isCountingDown;
+
+    /// <summary>True while a session is recording or paused.</summary>
+    [ObservableProperty]
+    private bool _isSessionActive;
+
+    /// <summary>True when a new recording can be started.</summary>
+    [ObservableProperty]
+    private bool _isIdle = true;
+
+    /// <summary>Path of the last saved recording or screenshot.</summary>
+    [ObservableProperty]
+    private string? _lastSavedPath;
+
+    private CancellationTokenSource? _countdownCts;
+
+    /// <summary>All user-visible strings in the current language.</summary>
+    public LocalizedStrings Strings { get; } = new();
+
+    /// <summary>Raised on the UI thread after a recording or screenshot was saved (the library refreshes).</summary>
+    public event EventHandler<string>? ItemSaved;
+
     public MainViewModel(
         IRecordingEngine recordingEngine,
         SettingsManager settingsManager,
@@ -69,6 +101,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         // Default initial options using dynamic MyVideos folder path without blocking constructor
         _currentOptions = SettingsManager.GetDefaultOptions();
+        _statusText = Strings.StateName(RecordingState.Idle);
 
         _recordingEngine.StateChanged += OnRecordingStateChanged;
         _recordingEngine.DurationUpdated += OnDurationUpdated;
@@ -102,6 +135,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         try
         {
             CurrentOptions = await _settingsManager.LoadSettingsAsync().ConfigureAwait(true);
+            Strings.Language = CurrentOptions.Language == "ar" ? UiLanguage.Arabic : UiLanguage.English;
+            StatusText = Strings.StateName(CurrentState);
         }
         catch (Exception ex)
         {
@@ -133,6 +168,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             CurrentState = e.NewState;
             IsRecording = e.NewState == RecordingState.Recording;
             IsPaused = e.NewState == RecordingState.Paused;
+            StatusText = Strings.StateName(e.NewState);
+            IsSessionActive = e.NewState is RecordingState.Recording or RecordingState.Paused;
+            IsIdle = e.NewState is RecordingState.Idle or RecordingState.Error;
             if (e.ErrorMessage is not null)
             {
                 ErrorMessage = e.ErrorMessage;
@@ -169,17 +207,96 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>Persists the current options (called by the setup screen after each change).</summary>
+    public async Task SaveOptionsAsync(RecordingOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        CurrentOptions = options;
+        Strings.Language = options.Language == "ar" ? UiLanguage.Arabic : UiLanguage.English;
+        StatusText = Strings.StateName(CurrentState);
+
+        try
+        {
+            await _settingsManager.SaveSettingsAsync(options).ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Saving the recording options failed.");
+        }
+    }
+
     [RelayCommand]
     private async Task StartRecordingAsync()
     {
         ErrorMessage = null;
+        var options = CurrentOptions;
+
+        if (options.CountdownSeconds > 0)
+        {
+            using var countdown = new CancellationTokenSource();
+            _countdownCts = countdown;
+            IsCountingDown = true;
+            try
+            {
+                for (var remaining = options.CountdownSeconds; remaining > 0; remaining--)
+                {
+                    CountdownText = $"{Strings.StartsIn} {remaining}";
+                    await Task.Delay(TimeSpan.FromSeconds(1), countdown.Token).ConfigureAwait(true);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            finally
+            {
+                _countdownCts = null;
+                IsCountingDown = false;
+                CountdownText = string.Empty;
+            }
+        }
+
         try
         {
-            await _recordingEngine.StartRecordingAsync(CurrentOptions);
+            await _recordingEngine.StartRecordingAsync(options);
         }
         catch (Exception ex)
         {
             ErrorMessage = ex.Message;
+        }
+    }
+
+    /// <summary>Start when idle, stop when recording or paused, abort a running countdown (hotkey Ctrl+Shift+R).</summary>
+    [RelayCommand]
+    private async Task ToggleRecordingAsync()
+    {
+        if (_countdownCts is { } countdown)
+        {
+            countdown.Cancel();
+            return;
+        }
+
+        if (_recordingEngine.State is RecordingState.Recording or RecordingState.Paused)
+        {
+            await StopRecordingAsync();
+        }
+        else if (_recordingEngine.State is RecordingState.Idle or RecordingState.Error)
+        {
+            await StartRecordingAsync();
+        }
+    }
+
+    /// <summary>Pause when recording, resume when paused (hotkey Ctrl+Shift+P).</summary>
+    [RelayCommand]
+    private async Task TogglePauseAsync()
+    {
+        if (_recordingEngine.State == RecordingState.Recording)
+        {
+            await PauseRecordingAsync();
+        }
+        else if (_recordingEngine.State == RecordingState.Paused)
+        {
+            await ResumeRecordingAsync();
         }
     }
 
@@ -214,7 +331,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         try
         {
-            await _recordingEngine.StopRecordingAsync();
+            var item = await _recordingEngine.StopRecordingAsync();
+            OnItemSaved(item.FilePath);
         }
         catch (Exception ex)
         {
@@ -225,6 +343,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task CancelRecordingAsync()
     {
+        if (_countdownCts is { } countdown)
+        {
+            countdown.Cancel();
+            return;
+        }
+
         try
         {
             await _recordingEngine.CancelRecordingAsync();
@@ -238,13 +362,28 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task CaptureScreenshotAsync()
     {
+        ErrorMessage = null;
         try
         {
-            await _recordingEngine.CaptureScreenshotAsync(CurrentOptions);
+            var path = await _recordingEngine.CaptureScreenshotAsync(CurrentOptions);
+            OnItemSaved(path);
         }
         catch (Exception ex)
         {
             ErrorMessage = ex.Message;
+        }
+    }
+
+    private void OnItemSaved(string path)
+    {
+        LastSavedPath = $"{Strings.SavedTo} {path}";
+        try
+        {
+            ItemSaved?.Invoke(this, path);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "An ItemSaved subscriber threw.");
         }
     }
 }

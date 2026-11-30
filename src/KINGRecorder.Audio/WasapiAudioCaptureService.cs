@@ -47,6 +47,8 @@ public sealed class WasapiAudioCaptureService : IAudioCaptureService
 
     public event EventHandler<AudioDataEventArgs>? AudioDataAvailable;
 
+    public event EventHandler<AudioLevelsEventArgs>? LevelsUpdated;
+
     public bool IsCapturing { get; private set; }
 
     public WasapiAudioCaptureService(ILogger<WasapiAudioCaptureService> logger)
@@ -369,6 +371,14 @@ public sealed class WasapiAudioCaptureService : IAudioCaptureService
             var resampled = new List<float>((int)(stereo.Length * 1.2) + 4);
             pipeline.Resampler.Process(stereo, resampled);
 
+            var peak = 0f;
+            foreach (var sample in stereo)
+            {
+                peak = Math.Max(peak, Math.Abs(sample));
+            }
+
+            pipeline.ReportPeak(peak);
+
             lock (_sync)
             {
                 // A buffer that arrives after StopAsync (or from a previous session) is ignored.
@@ -388,9 +398,21 @@ public sealed class WasapiAudioCaptureService : IAudioCaptureService
     private void Pump()
     {
         MixedAudioBlock? block;
+        float micPeak, systemPeak;
         lock (_sync)
         {
             block = _mixer?.Pump(SystemClock.Now);
+            micPeak = Math.Min(1f, (_micPipeline?.TakePeak() ?? 0f) * _micGain);
+            systemPeak = Math.Min(1f, (_systemPipeline?.TakePeak() ?? 0f) * _sysGain);
+        }
+
+        try
+        {
+            LevelsUpdated?.Invoke(this, new AudioLevelsEventArgs(micPeak, systemPeak));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "A LevelsUpdated subscriber threw.");
         }
 
         if (block is not { } mixed)
@@ -444,5 +466,25 @@ public sealed class WasapiAudioCaptureService : IAudioCaptureService
         }
     }
 
-    private sealed record SourcePipeline(int MixerIndex, SourceAudioFormat Format, StereoLinearResampler Resampler);
+    private sealed record SourcePipeline(int MixerIndex, SourceAudioFormat Format, StereoLinearResampler Resampler)
+    {
+        private int _peakBits;
+
+        /// <summary>Keeps the highest peak since the last <see cref="TakePeak"/> (called from the device thread).</summary>
+        public void ReportPeak(float peak)
+        {
+            int current;
+            do
+            {
+                current = Volatile.Read(ref _peakBits);
+                if (BitConverter.Int32BitsToSingle(current) >= peak)
+                {
+                    return;
+                }
+            }
+            while (Interlocked.CompareExchange(ref _peakBits, BitConverter.SingleToInt32Bits(peak), current) != current);
+        }
+
+        public float TakePeak() => BitConverter.Int32BitsToSingle(Interlocked.Exchange(ref _peakBits, 0));
+    }
 }

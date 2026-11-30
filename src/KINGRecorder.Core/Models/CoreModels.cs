@@ -39,7 +39,14 @@ public record WebcamOverlaySettings(
     int SizePercent,
     int BorderWidth,
     string BorderColor
-);
+)
+{
+    /// <summary>The camera to use; <c>null</c> selects the first available camera.</summary>
+    public string? DeviceId { get; init; }
+}
+
+/// <summary>A video capture device.</summary>
+public record CameraInfo(string Id, string Name);
 
 public record RecordingOptions(
     CaptureMode Mode,
@@ -57,7 +64,17 @@ public record RecordingOptions(
     VideoQuality Quality,
     HardwareAccelerationMode Acceleration,
     string OutputDirectory
-);
+)
+{
+    /// <summary>Whether the mouse cursor is drawn into the recording and screenshots.</summary>
+    public bool CaptureCursor { get; init; } = true;
+
+    /// <summary>Seconds counted down before a recording starts (0 starts immediately).</summary>
+    public int CountdownSeconds { get; init; } = 3;
+
+    /// <summary>User-interface language code ("en" or "ar").</summary>
+    public string Language { get; init; } = "en";
+}
 
 public record RecordingItem(
     Guid Id,

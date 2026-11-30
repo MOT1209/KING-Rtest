@@ -379,7 +379,7 @@ public sealed class Direct3D11CaptureEngine : IScreenCaptureService, IAsyncDispo
                 captureItem.Closed += OnCaptureItemClosed;
 
                 _session = _framePool.CreateCaptureSession(captureItem);
-                _session.IsCursorCaptureEnabled = true;
+                _session.IsCursorCaptureEnabled = options.CaptureCursor;
                 _session.StartCapture();
                 IsCapturing = true;
 
@@ -455,7 +455,7 @@ public sealed class Direct3D11CaptureEngine : IScreenCaptureService, IAsyncDispo
         };
 
         using var session = pool.CreateCaptureSession(item);
-        session.IsCursorCaptureEnabled = true;
+        session.IsCursorCaptureEnabled = options.CaptureCursor;
         session.StartCapture();
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);

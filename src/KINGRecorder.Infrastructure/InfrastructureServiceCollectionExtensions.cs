@@ -15,6 +15,7 @@ public static class InfrastructureServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
 
         services.TryAddSingleton<SettingsManager>();
+        services.TryAddSingleton<Library.RecordingLibrary>();
 
         return services;
     }

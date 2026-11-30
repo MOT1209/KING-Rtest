@@ -109,6 +109,7 @@ public static class Program
         });
 
         // Presentation
+        services.AddSingleton<KINGRecorder.Presentation.Services.IFileLauncher, ShellFileLauncher>();
         services.AddTransient<MainViewModel>();
     }
 }

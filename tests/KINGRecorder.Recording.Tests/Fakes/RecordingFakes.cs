@@ -96,6 +96,12 @@ internal sealed class FakeAudioCaptureService : IAudioCaptureService
         remove { }
     }
 
+    public event EventHandler<AudioLevelsEventArgs>? LevelsUpdated
+    {
+        add { }
+        remove { }
+    }
+
     public bool IsCapturing { get; private set; }
 
     public bool IsDisposed { get; private set; }

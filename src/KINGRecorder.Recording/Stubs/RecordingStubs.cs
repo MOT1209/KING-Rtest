@@ -33,7 +33,7 @@ public sealed class UnavailableWebcamService : IWebcamService
 
     public bool IsPreviewing => false;
 
-    public Task<IReadOnlyList<string>> GetAvailableCamerasAsync(CancellationToken ct = default)
+    public Task<IReadOnlyList<CameraInfo>> GetAvailableCamerasAsync(CancellationToken ct = default)
     {
         throw new NotSupportedException("Webcam capture is scheduled for Phase 2 implementation.");
     }
