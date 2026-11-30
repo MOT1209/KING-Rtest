@@ -20,8 +20,9 @@ using KINGRecorder.Core.Exceptions;
 using KINGRecorder.Core.Interfaces;
 using KINGRecorder.Core.Media;
 using KINGRecorder.Core.Models;
-using SharpDX.Direct3D11;
-using Device = SharpDX.Direct3D11.Device;
+using Vortice.Direct3D;
+using Vortice.Direct3D11;
+using Vortice.DXGI;
 using Size = System.Drawing.Size;
 
 namespace KINGRecorder.Capture.ScreenCapture;
@@ -32,7 +33,7 @@ public sealed class Direct3D11CaptureEngine : IScreenCaptureService, IAsyncDispo
     private readonly object _syncLock = new();
     private Direct3D11CaptureFramePool? _framePool;
     private GraphicsCaptureSession? _session;
-    private Device? _d3dDevice;
+    private ID3D11Device? _d3dDevice;
     private IDirect3DDevice? _winRtDevice;
     private bool _disposed;
 
@@ -763,17 +764,20 @@ public sealed class Direct3D11CaptureEngine : IScreenCaptureService, IAsyncDispo
         return primary;
     }
 
-    private Device CreateD3d11Device()
+    private static ID3D11Device CreateD3d11Device()
     {
-        return new Device(
-            SharpDX.Direct3D.DriverType.Hardware,
-            SharpDX.Direct3D11.DeviceCreationFlags.BgraSupport,
-            new[] { SharpDX.Direct3D.FeatureLevel.Level_11_0 });
+        D3D11.D3D11CreateDevice(
+            IntPtr.Zero,
+            DriverType.Hardware,
+            DeviceCreationFlags.BgraSupport,
+            new[] { FeatureLevel.Level_11_1, FeatureLevel.Level_11_0 },
+            out var device).CheckError();
+        return device!;
     }
 
-    private IDirect3DDevice CreateWinRtDevice(Device d3dDevice)
+    private static IDirect3DDevice CreateWinRtDevice(ID3D11Device d3dDevice)
     {
-        using var dxgiDevice = d3dDevice.QueryInterface<SharpDX.DXGI.Device>();
+        using var dxgiDevice = d3dDevice.QueryInterface<IDXGIDevice>();
         int hr = CreateDirect3D11DeviceFromDXGIDevice(dxgiDevice.NativePointer, out IntPtr graphicsDevicePtr);
         if (hr < 0)
         {

@@ -15,8 +15,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="SharpDX.MediaFoundation" />
-    <PackageReference Include="SharpDX.Direct3D11" />
+    <PackageReference Include="Vortice.MediaFoundation" />
+    <PackageReference Include="Vortice.Direct3D11" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
   </ItemGroup>
