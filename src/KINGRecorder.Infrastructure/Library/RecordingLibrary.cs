@@ -13,7 +13,7 @@ namespace KINGRecorder.Infrastructure.Library;
 public sealed class RecordingLibrary
 {
     private static readonly string[] VideoExtensions = { ".mp4" };
-    private static readonly string[] ImageExtensions = { ".png" };
+    private static readonly string[] ImageExtensions = { ".png", ".gif" };
 
     private readonly ILogger<RecordingLibrary> _logger;
 

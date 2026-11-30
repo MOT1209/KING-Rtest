@@ -201,7 +201,17 @@
                     </ListView>
                     <TextBlock Grid.Row="1" Text="{x:Bind ViewModel.Strings.EmptyLibrary, Mode=OneWay}" Foreground="#9CA3AF"
                                HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="{x:Bind Library.IsEmpty, Mode=OneWay}"/>
-                    <TextBlock Grid.Row="2" Text="{x:Bind Library.ErrorMessage, Mode=OneWay}" Foreground="{StaticResource KingRecordingRed}" TextWrapping="Wrap"/>
+                    <StackPanel Grid.Row="2" Spacing="6">
+                        <StackPanel Orientation="Horizontal" Spacing="8" Visibility="{x:Bind Library.IsVideoSelected, Mode=OneWay}">
+                            <NumberBox Header="{x:Bind ViewModel.Strings.RangeStart, Mode=OneWay}" Minimum="0" Maximum="{x:Bind Library.SelectedDuration, Mode=OneWay}" SmallChange="0.5" SpinButtonPlacementMode="Compact" Value="{x:Bind Library.RangeStart, Mode=TwoWay}" Width="130"/>
+                            <NumberBox Header="{x:Bind ViewModel.Strings.RangeEnd, Mode=OneWay}" Minimum="0" Maximum="{x:Bind Library.SelectedDuration, Mode=OneWay}" SmallChange="0.5" SpinButtonPlacementMode="Compact" Value="{x:Bind Library.RangeEnd, Mode=TwoWay}" Width="130"/>
+                            <Button VerticalAlignment="Bottom" Content="{x:Bind ViewModel.Strings.Trim, Mode=OneWay}" Command="{x:Bind Library.TrimCommand}"/>
+                            <Button VerticalAlignment="Bottom" Content="{x:Bind ViewModel.Strings.ExportGif, Mode=OneWay}" Command="{x:Bind Library.ExportGifCommand}"/>
+                            <ProgressRing VerticalAlignment="Bottom" IsActive="{x:Bind Library.IsBusy, Mode=OneWay}" Width="24" Height="24"/>
+                        </StackPanel>
+                        <TextBlock Text="{x:Bind ViewModel.Strings.EditHint, Mode=OneWay}" Foreground="#6B7280" FontSize="11" TextWrapping="Wrap" Visibility="{x:Bind Library.IsVideoSelected, Mode=OneWay}"/>
+                        <TextBlock Text="{x:Bind Library.ErrorMessage, Mode=OneWay}" Foreground="{StaticResource KingRecordingRed}" TextWrapping="Wrap"/>
+                    </StackPanel>
                 </Grid>
             </PivotItem>
         </Pivot>

@@ -48,7 +48,8 @@ public sealed class ShellThumbnailService : IThumbnailService
         try
         {
             var file = await StorageFile.GetFileFromPathAsync(info.FullName);
-            var mode = info.Extension.Equals(".png", StringComparison.OrdinalIgnoreCase) ? ThumbnailMode.PicturesView : ThumbnailMode.VideosView;
+            var isImage = info.Extension.Equals(".png", StringComparison.OrdinalIgnoreCase) || info.Extension.Equals(".gif", StringComparison.OrdinalIgnoreCase);
+            var mode = isImage ? ThumbnailMode.PicturesView : ThumbnailMode.VideosView;
             using var thumbnail = await file.GetThumbnailAsync(mode, RequestedSize, ThumbnailOptions.UseCurrentScale);
             if (thumbnail is null || thumbnail.Size == 0)
             {

@@ -63,6 +63,11 @@ public sealed partial class LocalizedStrings : ObservableObject
         ["Open"] = "Open",
         ["ShowInFolder"] = "Show in folder",
         ["Delete"] = "Delete",
+        ["Trim"] = "Trim to new file",
+        ["ExportGif"] = "Export GIF",
+        ["RangeStart"] = "From (s)",
+        ["RangeEnd"] = "To (s)",
+        ["EditHint"] = "Trimming copies without re-encoding and starts at the nearest key frame. GIF: 640 px, 10 fps, up to 30 s.",
         ["Refresh"] = "Refresh",
         ["OpenLogs"] = "Open logs folder",
         ["OpenOutputFolder"] = "Open recordings folder",
@@ -136,6 +141,11 @@ public sealed partial class LocalizedStrings : ObservableObject
         ["Open"] = "فتح",
         ["ShowInFolder"] = "عرض في المجلد",
         ["Delete"] = "حذف",
+        ["Trim"] = "قص إلى ملف جديد",
+        ["ExportGif"] = "تصدير GIF",
+        ["RangeStart"] = "من (ث)",
+        ["RangeEnd"] = "إلى (ث)",
+        ["EditHint"] = "القص ينسخ بدون إعادة ترميز ويبدأ من أقرب إطار مفتاحي. GIF بعرض 640 و10 إطارات في الثانية وحتى 30 ثانية.",
         ["Refresh"] = "تحديث",
         ["OpenLogs"] = "فتح مجلد السجلات",
         ["OpenOutputFolder"] = "فتح مجلد التسجيلات",
@@ -298,6 +308,16 @@ public sealed partial class LocalizedStrings : ObservableObject
     public string ShowInFolder => Get(nameof(ShowInFolder));
 
     public string Delete => Get(nameof(Delete));
+
+    public string Trim => Get(nameof(Trim));
+
+    public string ExportGif => Get(nameof(ExportGif));
+
+    public string RangeStart => Get(nameof(RangeStart));
+
+    public string RangeEnd => Get(nameof(RangeEnd));
+
+    public string EditHint => Get(nameof(EditHint));
 
     public string Refresh => Get(nameof(Refresh));
 

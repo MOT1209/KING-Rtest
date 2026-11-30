@@ -25,6 +25,7 @@ public static class RecordingServiceCollectionExtensions
         services.TryAddSingleton<IVideoCompositor, OverlayCompositor>();
         services.TryAddSingleton<MediaFoundationEncoderService>();
         services.TryAddSingleton<IEncoderService>(static provider => provider.GetRequiredService<MediaFoundationEncoderService>());
+        services.TryAddSingleton<IMediaEditor, Editing.MediaFoundationEditor>();
         services.TryAddSingleton<RecordingEngine>();
         services.TryAddSingleton<IRecordingEngine>(static provider => provider.GetRequiredService<RecordingEngine>());
 
