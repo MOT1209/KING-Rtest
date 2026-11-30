@@ -1,7 +1,7 @@
 # KING RECORDER — Architecture
 
-**Status of this document:** describes what exists in the code today, and labels every target capability that does
-not exist yet. Sections 5 and 6 are *target design*, not shipped behaviour.
+**Status of this document:** describes what exists in the code today (Phase 6). Everything below is implemented and
+covered by CI; the device paths (capture, WASAPI, camera, Media Foundation) still need a manual check on Windows.
 
 - Target stack: C# 13 / .NET 10 (`net10.0-windows10.0.19041.0`), WinUI 3 + Windows App SDK 1.5, Direct3D 11, x64.
 - Product identity: KING RECORDER 1.0.0 MVP, Premium KING palette (charcoal black `#0C0D10`, gold `#D4AF37`,
@@ -13,12 +13,12 @@ not exist yet. Sections 5 and 6 are *target design*, not shipped behaviour.
 
 ```text
 KINGRecorder.App  (WinUI 3 shell, DispatcherQueue adapter, composition root)
-   ├── KINGRecorder.Presentation    (MainViewModel, IUiDispatcher; no WinUI reference — unit tested)
-   ├── KINGRecorder.Core            (domain: models, enums, interfaces, exceptions, state table) — no dependencies
-   ├── KINGRecorder.Capture         (Win32 enumeration today; Windows.Graphics.Capture in Phase 1)
-   ├── KINGRecorder.Audio           (device enumeration today; WASAPI in Phase 3)
-   ├── KINGRecorder.Recording       (session lifecycle engine today; MF encoder in Phase 4)
-   └── KINGRecorder.Infrastructure  (settings persistence)
+   ├── KINGRecorder.Presentation    (Main/Setup/Library view models, localization, IUiDispatcher; no WinUI reference)
+   ├── KINGRecorder.Core            (models, interfaces, state table, SystemClock, PNG writer, overlay drawing) — no dependencies
+   ├── KINGRecorder.Capture         (Windows.Graphics.Capture, still capture, webcam via Windows.Media.Capture)
+   ├── KINGRecorder.Audio           (WASAPI loopback + microphone, sinc resampler, clocked mixer)
+   ├── KINGRecorder.Recording       (RecordingEngine, Media Foundation encoder, PauseTimeline, OverlayCompositor)
+   └── KINGRecorder.Infrastructure  (settings, recordings library, MP4 duration reader, file logger)
 ```
 
 Dependency rule: every product project may reference `Core`; `Core` references nothing. `Recording` also references
@@ -52,9 +52,10 @@ Registration lives next to each implementation so it can be unit tested without 
 | Extension | Location | Registrations |
 |---|---|---|
 | `AddKingRecorderInfrastructure()` | `src/KINGRecorder.Infrastructure/InfrastructureServiceCollectionExtensions.cs` | `SettingsManager` → singleton |
-| `AddKingRecorderCapture()` | `src/KINGRecorder.Capture/CaptureServiceCollectionExtensions.cs` | `Direct3D11CaptureEngine` singleton + `IScreenCaptureService` resolved from that same instance |
+| `AddKingRecorderCapture()` | `src/KINGRecorder.Capture/CaptureServiceCollectionExtensions.cs` | `Direct3D11CaptureEngine` singleton + `IScreenCaptureService` from the same instance; `IWebcamService` → `MediaCaptureWebcamService` |
 | `AddKingRecorderAudio()` | `src/KINGRecorder.Audio/AudioServiceCollectionExtensions.cs` | `WasapiAudioCaptureService` singleton + `IAudioCaptureService` from the same instance |
-| `AddKingRecorderRecording()` | `src/KINGRecorder.Recording/RecordingServiceCollectionExtensions.cs` | `IVideoCompositor` → `UnavailableVideoCompositor`, `IEncoderService` → `UnavailableEncoderService`, `RecordingEngine` singleton + `IRecordingEngine` from the same instance |
+| `AddKingRecorderRecording()` | `src/KINGRecorder.Recording/RecordingServiceCollectionExtensions.cs` | `IVideoCompositor` → `OverlayCompositor`, `IEncoderService` → `MediaFoundationEncoderService`, fallbacks `UnavailableWebcamService` / `NoMouseClickSource` when the host registers none, `RecordingEngine` singleton + `IRecordingEngine` |
+| App (`Program.cs`) | `src/KINGRecorder.App` | file logger, `LowLevelMouseHook` as `IMouseClickSource`, `ShellFileLauncher`, `AreaSelector`, `FolderPickerService`, `WindowHost`, `IUiDispatcher` |
 
 All registrations use `TryAdd`, so a host or a test can substitute an implementation without duplicate registration.
 
@@ -171,52 +172,57 @@ RecordingEngine (any thread)
 | `EnumWindows` + `DWMWA_CLOAKED` (4-byte BOOL) | Visible, titled, non-cloaked windows |
 | `GetWindowThreadProcessId` | Process name, access-denied tolerated |
 
+Phase 4–6 added (all in `CaptureInterop` or the App services): `IDirect3DDxgiInterfaceAccess` (surface → texture),
+`IGraphicsCaptureItemInterop.CreateForMonitor`, `DWMWA_EXTENDED_FRAME_BOUNDS`, `RegisterHotKey`, `SetWindowSubclass`,
+`SetWindowsHookEx(WH_MOUSE_LL)`, `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` and `Shell_NotifyIcon`.
+
 `SettingsManager` persists `RecordingOptions` as JSON under `%LOCALAPPDATA%\KINGRecorder\settings.json` using a
 temporary file plus `File.Replace`, validates volume ranges (including NaN/Infinity) and defaults the output
 directory to `%USERPROFILE%\Videos\KING Recorder`.
 
 ---
 
-## 5. Capture pipeline (PARTIALLY IMPLEMENTED — Phase 1/2)
+## 5. Video pipeline
 
 ```mermaid
 sequenceDiagram
-    participant Screen as Windows.Graphics.Capture
-    participant D3D as Direct3D 11 device
-    participant Cam as MediaFrameReader
-    participant Shader as HLSL compositor
-    participant Sink as IMF SinkWriter
-    Screen->>D3D: FrameArrived (GPU texture)
-    Cam->>D3D: camera frame
-    D3D->>Shader: blit screen + webcam alpha mask
-    Shader->>Sink: WriteVideoSample(timestamp)
+    participant WGC as Windows.Graphics.Capture
+    participant Enc as MediaFoundationEncoderService
+    participant Ovl as OverlayCompositor
+    participant Sink as IMFSinkWriter
+    WGC->>Enc: FrameArrived (ID3D11Texture2D, source region, QPC time)
+    Enc->>Enc: PauseTimeline maps time, frame-rate gate
+    alt CPU path (default)
+        Enc->>Enc: GPU copy to staging, read back to RGB32 buffer
+        Enc->>Ovl: ComposeInto (webcam, click rings)
+    else Zero-copy GPU path (opt-in, no overlays)
+        Enc->>Enc: GPU copy to a new texture, DXGI surface buffer
+    end
+    Enc->>Sink: WriteSample (H.264 via hardware MFT when available)
 ```
 
-Today `Direct3D11CaptureEngine.StartCaptureAsync` builds a real D3D11 device, WinRT device, frame pool and capture session (display + window) and sets `IsCapturing = true`; `FrameArrived` is raised with the surface pointer, timestamp and size. Webcam overlay, preview and the frame consumer remain pending:
-`UnavailableVideoCompositor.Initialize/Composite` throw as well. `IWebcamService` has no implementation and is not
-registered.
+The engine asks the capture source for the frame size (`ResolveCaptureSize`), opens the encoder with it, starts the
+compositor, then capture and audio. A closed capture source stops and finalizes the recording.
 
-## 6. Audio pipeline (PARTIALLY IMPLEMENTED — Phase 3)
+## 6. Audio pipeline
 
-WASAPI loopback (`AUDCLNT_STREAMFLAGS_LOOPBACK`) plus microphone, silence injection when playback is idle, and a
-48 kHz stereo mixer with soft limiter damping. Today `WasapiAudioCaptureService.StartAsync` no longer throws (Phase 3 partially implemented):
-`NotSupportedException`; only device enumeration works. The limiter formula referenced in the docs is validated only
-as arithmetic inside a test — no production mixer exists.
+Each WASAPI client (loopback, microphone) delivers its device format; buffers are converted to stereo float,
+resampled to 48 kHz by `StereoSincResampler` and queued per source. A 20 ms timer pumps `ClockedAudioMixer`, which
+emits a continuous track 100 ms behind real time (silence fills gaps, so silent loopback never stops the track),
+applies the gains and converts to 16-bit PCM for the AAC encoder. Peaks are reported for the level meters.
 
-## 7. Target encoder (NOT IMPLEMENTED — Phase 4)
+## 7. Time base
 
-`IMFSinkWriter` with H.264 video and AAC audio, hardware MFT selection (NVENC/QSV/AMF) with software fallback. Today
-`UnavailableEncoderService` throws on every member.
+`SystemClock` (QPC) is the only clock: frames carry `SystemRelativeTime`, audio blocks are stamped from the same
+counter, and `PauseTimeline` maps both onto the file timeline relative to the encoder start, removing paused intervals.
 
 ## 8. Known architectural risks
 
 | Risk | Impact | Mitigation |
 |---|---|---|
-| `TreatWarningsAsErrors` + events never raised (`FrameArrived`, `AudioDataAvailable`) | CS0067 would fail the build | Both declarations carry a one-line `CS0067` pragma naming the Phase 1/3 delivery that will raise them; remove the pragma at that point |
-| `Recording` references `Capture`/`Audio` without using them | Coupling | Remove when the pipeline lands |
-| SharpDX 4.2.0 is maintenance-only | Long-term | Planned migration to Vortice.Windows/CsWin32, not part of Phase 0.2 |
-| No `<Platforms>`/`RuntimeIdentifier` declared | `AnyCPU` fallback surprises | Always pass `-p:Platform=x64`; revisit when packaging is designed |
-| Composition root still lives in the WinUI project's `Program.cs` | Layer registrations and the ViewModel are unit tested; the final graph wiring is not | `ValidateOnBuild` fails startup on a broken graph; extract a UI-agnostic host when the app gains a second host |
-| The real `DispatcherQueue` adapter is only exercised by a fake | A genuine queue-shutdown path is not covered automatically | Manual desktop check before the dashboard is called done; the adapter is ~15 lines with no logic beyond `TryEnqueue` |
-| Synchronous `Dispose()` defers cleanup when an operation outlives 5 s | A foreign caller could exit without stopping the pipeline | The application always awaits `ShutdownAsync()`; the bound and the deferral are documented on the method |
-| A failed `StopRecordingAsync` keeps its partially written file | A corrupt file can remain after a stop failure | Phase 0.2.1 covers failed/cancelled *initialization* only; extend `DeleteIncompleteOutput` to the stop-failure path together with the encoder work |
+| Device paths are not exercised by automated tests | A driver or device issue only shows on real hardware | Manual checklist in `docs/PHASE_5_REPORT.md`; daily log files for diagnosis |
+| Zero-copy GPU path is untested on hardware | Possible black or failed video on some drivers | Off by default; falls back to the CPU path when it cannot be set up |
+| CPU read-back costs memory bandwidth at 4K60 | Higher CPU use than the GPU path | GPU path available as opt-in once verified |
+| Window capture origin is taken at start | Click rings drift if the window moves during a recording | Acceptable for the MVP; track the window position per frame later |
+| The real `DispatcherQueue` adapter is only exercised by a fake | A queue-shutdown issue would not be caught automatically | The adapter has no logic beyond `TryEnqueue` |
+| A failed `StopRecordingAsync` keeps its partially written file | A corrupt file can remain after a stop failure | The library hides MP4 files without a `moov` box |
