@@ -399,6 +399,79 @@ public sealed class Direct3D11CaptureEngine : IScreenCaptureService, IAsyncDispo
         return Task.CompletedTask;
     }
 
+    /// <inheritdoc />
+    public async Task<CapturedImage> CaptureStillAsync(RecordingOptions options, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ct.ThrowIfCancellationRequested();
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        // A dedicated item, device and pool: a still can be taken while a recording runs.
+        var item = CreateCaptureItem(options);
+        var itemSize = item.Size;
+        var crop = ResolveCropRegion(options, itemSize.Width, itemSize.Height);
+
+        using var device = CreateD3d11Device();
+        using var winRtDevice = CreateWinRtDevice(device);
+        using var pool = Direct3D11CaptureFramePool.CreateFreeThreaded(winRtDevice, DirectXPixelFormat.B8G8R8A8UIntNormalized, 1, itemSize);
+
+        var result = new TaskCompletionSource<CapturedImage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        pool.FrameArrived += (sender, _) =>
+        {
+            if (result.Task.IsCompleted)
+            {
+                return;
+            }
+
+            try
+            {
+                using var frame = sender.TryGetNextFrame();
+                if (frame?.Surface is null)
+                {
+                    return;
+                }
+
+                var region = ComputeSourceRegion(frame.ContentSize.Width, frame.ContentSize.Height, itemSize.Width, itemSize.Height, crop);
+                if (region.IsEmpty)
+                {
+                    result.TrySetException(new InvalidOperationException("The captured frame contained no visible content."));
+                    return;
+                }
+
+                var texture = CaptureInterop.GetTexture2D(((IWinRTObject)frame.Surface).NativeObject.ThisPtr);
+                try
+                {
+                    result.TrySetResult(TextureReadback.Read(texture, region));
+                }
+                finally
+                {
+                    Marshal.Release(texture);
+                }
+            }
+            catch (Exception ex)
+            {
+                result.TrySetException(ex);
+            }
+        };
+
+        using var session = pool.CreateCaptureSession(item);
+        session.IsCursorCaptureEnabled = true;
+        session.StartCapture();
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+        try
+        {
+            var image = await result.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
+            _logger.LogInformation("Captured a {Width}x{Height} still in mode {Mode}.", image.Width, image.Height, options.Mode);
+            return image;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new CaptureDeviceException("No frame arrived within 5 seconds; the screenshot could not be taken.");
+        }
+    }
+
     public Task StopCaptureAsync(CancellationToken ct = default)
     {
         lock (_syncLock)

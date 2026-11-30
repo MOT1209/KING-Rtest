@@ -6,6 +6,7 @@ on:
       - main
       - 'phase-*'
       - 'repair/**'
+      - 'ccr-*'
   pull_request:
     branches:
       - main

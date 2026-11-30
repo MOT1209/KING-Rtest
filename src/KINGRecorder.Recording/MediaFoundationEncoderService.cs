@@ -10,6 +10,7 @@ using SharpDX.MediaFoundation;
 using KINGRecorder.Core.Exceptions;
 using KINGRecorder.Core.Interfaces;
 using KINGRecorder.Core.Timing;
+using KINGRecorder.Recording.Timeline;
 
 namespace KINGRecorder.Recording;
 
@@ -57,7 +58,7 @@ public sealed class MediaFoundationEncoderService : IEncoderService
     private int _width;
     private int _height;
     private long _frameDuration;
-    private TimeSpan _baseTime;
+    private PauseTimeline? _timeline;
     private long _nextVideoTime;
     private long _videoFramesWritten;
     private long _videoFramesDropped;
@@ -180,7 +181,7 @@ public sealed class MediaFoundationEncoderService : IEncoderService
                 _sinkWriter.BeginWriting();
 
                 // Everything captured from now on lands at a non-negative time in the file.
-                _baseTime = SystemClock.Now;
+                _timeline = new PauseTimeline(SystemClock.Now);
                 _writing = true;
 
                 _logger.LogInformation(
@@ -212,16 +213,12 @@ public sealed class MediaFoundationEncoderService : IEncoderService
 
         lock (_sync)
         {
-            if (!_writing || _sinkWriter is null)
+            if (!_writing || _sinkWriter is null || _timeline is null || !_timeline.TryMap(timestamp, out var fileTime))
             {
                 return;
             }
 
-            var time = (timestamp - _baseTime).Ticks;
-            if (time < 0)
-            {
-                return;
-            }
+            var time = fileTime.Ticks;
 
             // The capture rate can exceed the configured frame rate (a 144 Hz display); keep at most one frame per slot.
             if (_videoFramesWritten > 0 && time < _nextVideoTime - (_frameDuration / 2))
@@ -253,16 +250,12 @@ public sealed class MediaFoundationEncoderService : IEncoderService
 
         lock (_sync)
         {
-            if (!_writing || _sinkWriter is null || !_includeAudio)
+            if (!_writing || _sinkWriter is null || !_includeAudio || _timeline is null || !_timeline.TryMap(timestamp, out var fileTime))
             {
                 return;
             }
 
-            var time = (timestamp - _baseTime).Ticks;
-            if (time < 0)
-            {
-                return;
-            }
+            var time = fileTime.Ticks;
 
             try
             {
@@ -272,6 +265,30 @@ public sealed class MediaFoundationEncoderService : IEncoderService
             catch (Exception ex)
             {
                 ReportWriteError(ex, "audio block");
+            }
+        }
+    }
+
+    public void Pause()
+    {
+        lock (_sync)
+        {
+            if (_writing && _timeline is { IsPaused: false } timeline)
+            {
+                timeline.Pause(SystemClock.Now);
+                _logger.LogInformation("Encoder timeline paused.");
+            }
+        }
+    }
+
+    public void Resume()
+    {
+        lock (_sync)
+        {
+            if (_writing && _timeline is { IsPaused: true } timeline)
+            {
+                timeline.Resume(SystemClock.Now);
+                _logger.LogInformation("Encoder timeline resumed.");
             }
         }
     }
@@ -500,6 +517,7 @@ public sealed class MediaFoundationEncoderService : IEncoderService
         _staging?.Dispose();
         _staging = null;
         _stagingDevice = IntPtr.Zero;
+        _timeline = null;
     }
 
     private static long Pack(int high, int low) => ((long)high << 32) | (uint)low;

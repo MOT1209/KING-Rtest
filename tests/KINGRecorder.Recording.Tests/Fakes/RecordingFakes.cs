@@ -39,6 +39,14 @@ internal sealed class FakeScreenCaptureService : IScreenCaptureService
 
     public Size ResolveCaptureSize(RecordingOptions options) => CaptureSize;
 
+    public int StillCount { get; private set; }
+
+    public Task<KINGRecorder.Core.Media.CapturedImage> CaptureStillAsync(RecordingOptions options, CancellationToken ct = default)
+    {
+        StillCount++;
+        return Task.FromResult(new KINGRecorder.Core.Media.CapturedImage(2, 2, new byte[16]));
+    }
+
     /// <summary>Simulates the captured window being closed by the user.</summary>
     public void RaiseCaptureSourceClosed() => CaptureSourceClosed?.Invoke(this, EventArgs.Empty);
 
@@ -215,6 +223,14 @@ internal sealed class FakeEncoderService : IEncoderService
     public void WriteAudioSample(byte[] audioBuffer, int length, TimeSpan timestamp)
     {
     }
+
+    public int PauseCount { get; private set; }
+
+    public int ResumeCount { get; private set; }
+
+    public void Pause() => PauseCount++;
+
+    public void Resume() => ResumeCount++;
 
     public Task FinalizeAsync(CancellationToken ct = default)
     {

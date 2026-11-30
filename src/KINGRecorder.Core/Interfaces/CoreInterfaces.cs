@@ -34,6 +34,12 @@ public interface IScreenCaptureService : IDisposable
     Task<IReadOnlyList<WindowInfo>> GetOpenWindowsAsync(CancellationToken ct = default);
     Task StartCaptureAsync(RecordingOptions options, CancellationToken ct = default);
     Task StopCaptureAsync(CancellationToken ct = default);
+
+    /// <summary>
+    /// Captures one still frame of the display, window or region described by <paramref name="options"/>,
+    /// independently of (and concurrently with) a running recording.
+    /// </summary>
+    Task<Media.CapturedImage> CaptureStillAsync(RecordingOptions options, CancellationToken ct = default);
 }
 
 public interface IWebcamService : IDisposable
@@ -81,6 +87,16 @@ public interface IEncoderService : IDisposable
     /// the <see cref="KINGRecorder.Core.Timing.SystemClock"/> time base.
     /// </summary>
     void WriteAudioSample(byte[] audioBuffer, int length, TimeSpan timestamp);
+
+    /// <summary>
+    /// Pauses the output timeline: samples captured from now until <see cref="Resume"/> are dropped and the file
+    /// continues without a gap after resuming.
+    /// </summary>
+    void Pause();
+
+    /// <summary>Resumes the output timeline after <see cref="Pause"/>.</summary>
+    void Resume();
+
     Task FinalizeAsync(CancellationToken ct = default);
 }
 

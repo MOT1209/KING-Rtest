@@ -70,6 +70,16 @@ public sealed class UnavailableEncoderService : IEncoderService
         throw new NotSupportedException("Media Foundation H.264 Encoder is scheduled for Phase 4 implementation.");
     }
 
+    public void Pause()
+    {
+        throw new NotSupportedException("Media Foundation H.264 Encoder is scheduled for Phase 4 implementation.");
+    }
+
+    public void Resume()
+    {
+        throw new NotSupportedException("Media Foundation H.264 Encoder is scheduled for Phase 4 implementation.");
+    }
+
     public Task FinalizeAsync(CancellationToken ct = default)
     {
         throw new NotSupportedException("Media Foundation H.264 Encoder is scheduled for Phase 4 implementation.");

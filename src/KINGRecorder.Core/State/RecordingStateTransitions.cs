@@ -12,12 +12,6 @@ namespace KINGRecorder.Core.State;
 /// Every transition performed by <c>RecordingEngine</c> is validated through this table, and the
 /// test suite asserts the table directly so that the rules cannot drift away from the engine.
 /// </para>
-/// <para>
-/// The <see cref="RecordingState.Paused"/> transitions are intentionally part of the model but are
-/// not reachable in the current engine: pausing requires a real capture/encode pipeline to suspend,
-/// and that pipeline does not exist yet (Phase 1+). <c>RecordingEngine.PauseRecordingAsync</c>
-/// therefore reports the limitation instead of only stopping a timer.
-/// </para>
 /// </remarks>
 public static class RecordingStateTransitions
 {
@@ -29,7 +23,7 @@ public static class RecordingStateTransitions
         (RecordingState.Initializing, RecordingState.Idle),
         (RecordingState.Initializing, RecordingState.Error),
 
-        // Pause/resume are defined for the future real pipeline but are not entered today.
+        // Pause/resume (the encoder removes the paused interval from the file timeline).
         (RecordingState.Recording, RecordingState.Paused),
         (RecordingState.Paused, RecordingState.Recording),
 
