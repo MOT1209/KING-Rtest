@@ -36,6 +36,7 @@ public sealed class OverlayCompositor : IVideoCompositor
     private bool _cameraStarted;
     private bool _highlightClicks;
     private Point _captureOrigin;
+    private IntPtr _trackedWindow;
     private double _dpiScale = 1.0;
     private int _composeErrors;
 
@@ -79,6 +80,9 @@ public sealed class OverlayCompositor : IVideoCompositor
         {
             _highlightClicks = options.HighlightClicks;
             _captureOrigin = ComputeCaptureOrigin(options);
+            _trackedWindow = options.Mode == CaptureMode.Window && options.TargetWindow is not null
+                ? options.TargetWindow.Handle
+                : IntPtr.Zero;
             _dpiScale = options.TargetDisplay?.DpiScale is > 0 and var scale ? scale : 1.0;
             _composeErrors = 0;
         }
@@ -146,6 +150,7 @@ public sealed class OverlayCompositor : IVideoCompositor
         bool highlightClicks;
         Point origin;
         double dpiScale;
+        IntPtr trackedWindow;
         lock (_sync)
         {
             settings = _webcamSettings;
@@ -153,6 +158,7 @@ public sealed class OverlayCompositor : IVideoCompositor
             highlightClicks = _highlightClicks;
             origin = _captureOrigin;
             dpiScale = _dpiScale;
+            trackedWindow = _trackedWindow;
         }
 
         try
@@ -164,6 +170,13 @@ public sealed class OverlayCompositor : IVideoCompositor
 
             if (highlightClicks)
             {
+                // A window can move while it is recorded: place clicks relative to where it is now.
+                if (trackedWindow != IntPtr.Zero
+                    && KINGRecorder.Capture.ScreenCapture.Direct3D11CaptureEngine.TryGetVisibleWindowBounds(trackedWindow, out var windowBounds))
+                {
+                    origin = windowBounds.Location;
+                }
+
                 DrawClicks(bgraFrame, width, height, stride, origin, dpiScale, SystemClock.Now);
             }
         }
@@ -218,6 +231,7 @@ public sealed class OverlayCompositor : IVideoCompositor
             _cameraStarted = false;
             _webcamSettings = null;
             _highlightClicks = false;
+            _trackedWindow = IntPtr.Zero;
         }
 
         if (!wasStarted)
