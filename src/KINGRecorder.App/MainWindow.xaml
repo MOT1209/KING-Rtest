@@ -5,6 +5,7 @@
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:vm="using:KINGRecorder.Presentation.ViewModels"
+    xmlns:local="using:KINGRecorder.App"
     mc:Ignorable="d"
     Title="KING RECORDER">
 
@@ -186,7 +187,10 @@
                         <ListView.ItemTemplate>
                             <DataTemplate x:DataType="vm:LibraryEntry">
                                 <StackPanel Orientation="Horizontal" Spacing="12" Padding="4,8">
-                                    <TextBlock Text="{x:Bind Kind}" FontSize="20" VerticalAlignment="Center"/>
+                                    <Grid Width="128" Height="72" Background="#15171E" CornerRadius="4">
+                                        <TextBlock Text="{x:Bind Kind}" FontSize="24" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        <Image Source="{x:Bind local:MainWindow.ToImage(ThumbnailPath), Mode=OneWay}" Stretch="UniformToFill"/>
+                                    </Grid>
                                     <StackPanel>
                                         <TextBlock Text="{x:Bind Title}" Foreground="White"/>
                                         <TextBlock Text="{x:Bind Details}" Foreground="#9CA3AF" FontSize="12"/>

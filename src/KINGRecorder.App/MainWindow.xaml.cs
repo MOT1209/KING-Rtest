@@ -69,6 +69,10 @@ public sealed partial class MainWindow : Window
         };
     }
 
+    /// <summary>x:Bind function for library thumbnails (a file path to an image source).</summary>
+    public static Microsoft.UI.Xaml.Media.ImageSource? ToImage(string? path) =>
+        string.IsNullOrEmpty(path) ? null : new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(path));
+
     private void OnStringsChanged(object? sender, PropertyChangedEventArgs e) => ApplyLanguage();
 
     private void ApplyLanguage()

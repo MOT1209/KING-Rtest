@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Linq;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -11,14 +12,36 @@ using KINGRecorder.Presentation.Services;
 
 namespace KINGRecorder.Presentation.ViewModels;
 
-/// <summary>One row of the recordings library.</summary>
-public sealed record LibraryEntry(RecordingItem Item, string Title, string Details, string Kind);
+/// <summary>One row of the recordings library. The thumbnail is filled in after the list is shown.</summary>
+public sealed partial class LibraryEntry : ObservableObject
+{
+    public LibraryEntry(RecordingItem item, string title, string details, string kind)
+    {
+        Item = item;
+        Title = title;
+        Details = details;
+        Kind = kind;
+    }
+
+    public RecordingItem Item { get; }
+
+    public string Title { get; }
+
+    public string Details { get; }
+
+    public string Kind { get; }
+
+    /// <summary>Path of the preview image, or null until it is ready (or when none can be made).</summary>
+    [ObservableProperty]
+    private string? _thumbnailPath;
+}
 
 /// <summary>Lists the recordings and screenshots of the output folder; open, reveal and delete them.</summary>
 public sealed partial class LibraryViewModel : ObservableObject
 {
     private readonly RecordingLibrary _library;
     private readonly IFileLauncher _launcher;
+    private readonly IThumbnailService _thumbnails;
     private readonly MainViewModel _main;
     private readonly ILogger<LibraryViewModel> _logger;
 
@@ -31,8 +54,9 @@ public sealed partial class LibraryViewModel : ObservableObject
     [ObservableProperty]
     private string? _errorMessage;
 
-    public LibraryViewModel(RecordingLibrary library, IFileLauncher launcher, MainViewModel main, ILogger<LibraryViewModel> logger)
+    public LibraryViewModel(RecordingLibrary library, IFileLauncher launcher, IThumbnailService thumbnails, MainViewModel main, ILogger<LibraryViewModel> logger)
     {
+        _thumbnails = thumbnails ?? throw new ArgumentNullException(nameof(thumbnails));
         _library = library ?? throw new ArgumentNullException(nameof(library));
         _launcher = launcher ?? throw new ArgumentNullException(nameof(launcher));
         _main = main ?? throw new ArgumentNullException(nameof(main));
@@ -71,6 +95,24 @@ public sealed partial class LibraryViewModel : ObservableObject
 
         IsEmpty = Items.Count == 0;
         SelectedIndex = Items.Count > 0 ? 0 : -1;
+
+        await LoadThumbnailsAsync(Items.ToList()).ConfigureAwait(true);
+    }
+
+    /// <summary>Fills in thumbnails one by one; the list is usable while they load.</summary>
+    private async Task LoadThumbnailsAsync(IReadOnlyList<LibraryEntry> entries)
+    {
+        foreach (var entry in entries)
+        {
+            try
+            {
+                entry.ThumbnailPath = await _thumbnails.GetThumbnailPathAsync(entry.Item.FilePath).ConfigureAwait(true);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "No thumbnail for {Path}.", entry.Item.FilePath);
+            }
+        }
     }
 
     [RelayCommand]
