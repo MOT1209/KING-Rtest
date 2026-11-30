@@ -20,8 +20,9 @@ using KINGRecorder.Core.Exceptions;
 using KINGRecorder.Core.Interfaces;
 using KINGRecorder.Core.Media;
 using KINGRecorder.Core.Models;
-using SharpDX.Direct3D11;
-using Device = SharpDX.Direct3D11.Device;
+using Vortice.Direct3D;
+using Vortice.Direct3D11;
+using Vortice.DXGI;
 using Size = System.Drawing.Size;
 
 namespace KINGRecorder.Capture.ScreenCapture;
@@ -32,7 +33,7 @@ public sealed class Direct3D11CaptureEngine : IScreenCaptureService, IAsyncDispo
     private readonly object _syncLock = new();
     private Direct3D11CaptureFramePool? _framePool;
     private GraphicsCaptureSession? _session;
-    private Device? _d3dDevice;
+    private ID3D11Device? _d3dDevice;
     private IDirect3DDevice? _winRtDevice;
     private bool _disposed;
 
@@ -379,7 +380,7 @@ public sealed class Direct3D11CaptureEngine : IScreenCaptureService, IAsyncDispo
                 captureItem.Closed += OnCaptureItemClosed;
 
                 _session = _framePool.CreateCaptureSession(captureItem);
-                _session.IsCursorCaptureEnabled = true;
+                _session.IsCursorCaptureEnabled = options.CaptureCursor;
                 _session.StartCapture();
                 IsCapturing = true;
 
@@ -397,6 +398,79 @@ public sealed class Direct3D11CaptureEngine : IScreenCaptureService, IAsyncDispo
         }
 
         return Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public async Task<CapturedImage> CaptureStillAsync(RecordingOptions options, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ct.ThrowIfCancellationRequested();
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        // A dedicated item, device and pool: a still can be taken while a recording runs.
+        var item = CreateCaptureItem(options);
+        var itemSize = item.Size;
+        var crop = ResolveCropRegion(options, itemSize.Width, itemSize.Height);
+
+        using var device = CreateD3d11Device();
+        using var winRtDevice = CreateWinRtDevice(device);
+        using var pool = Direct3D11CaptureFramePool.CreateFreeThreaded(winRtDevice, DirectXPixelFormat.B8G8R8A8UIntNormalized, 1, itemSize);
+
+        var result = new TaskCompletionSource<CapturedImage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        pool.FrameArrived += (sender, _) =>
+        {
+            if (result.Task.IsCompleted)
+            {
+                return;
+            }
+
+            try
+            {
+                using var frame = sender.TryGetNextFrame();
+                if (frame?.Surface is null)
+                {
+                    return;
+                }
+
+                var region = ComputeSourceRegion(frame.ContentSize.Width, frame.ContentSize.Height, itemSize.Width, itemSize.Height, crop);
+                if (region.IsEmpty)
+                {
+                    result.TrySetException(new InvalidOperationException("The captured frame contained no visible content."));
+                    return;
+                }
+
+                var texture = CaptureInterop.GetTexture2D(((IWinRTObject)frame.Surface).NativeObject.ThisPtr);
+                try
+                {
+                    result.TrySetResult(TextureReadback.Read(texture, region));
+                }
+                finally
+                {
+                    Marshal.Release(texture);
+                }
+            }
+            catch (Exception ex)
+            {
+                result.TrySetException(ex);
+            }
+        };
+
+        using var session = pool.CreateCaptureSession(item);
+        session.IsCursorCaptureEnabled = options.CaptureCursor;
+        session.StartCapture();
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+        try
+        {
+            var image = await result.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
+            _logger.LogInformation("Captured a {Width}x{Height} still in mode {Mode}.", image.Width, image.Height, options.Mode);
+            return image;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new CaptureDeviceException("No frame arrived within 5 seconds; the screenshot could not be taken.");
+        }
     }
 
     public Task StopCaptureAsync(CancellationToken ct = default)
@@ -690,17 +764,42 @@ public sealed class Direct3D11CaptureEngine : IScreenCaptureService, IAsyncDispo
         return primary;
     }
 
-    private Device CreateD3d11Device()
+    /// <summary>
+    /// Creates the capture device. Video support and multithread protection let Media Foundation encode the
+    /// captured surfaces directly on this device (zero-copy GPU mode); adapters without video support still work
+    /// for capture and the CPU encoding path.
+    /// </summary>
+    private static ID3D11Device CreateD3d11Device()
     {
-        return new Device(
-            SharpDX.Direct3D.DriverType.Hardware,
-            SharpDX.Direct3D11.DeviceCreationFlags.BgraSupport,
-            new[] { SharpDX.Direct3D.FeatureLevel.Level_11_0 });
+        var featureLevels = new[] { FeatureLevel.Level_11_1, FeatureLevel.Level_11_0 };
+        var result = D3D11.D3D11CreateDevice(
+            IntPtr.Zero,
+            DriverType.Hardware,
+            DeviceCreationFlags.BgraSupport | DeviceCreationFlags.VideoSupport,
+            featureLevels,
+            out var device);
+
+        if (result.Failure || device is null)
+        {
+            D3D11.D3D11CreateDevice(
+                IntPtr.Zero,
+                DriverType.Hardware,
+                DeviceCreationFlags.BgraSupport,
+                featureLevels,
+                out device).CheckError();
+        }
+
+        using (var multithread = device!.QueryInterfaceOrNull<ID3D11Multithread>())
+        {
+            multithread?.SetMultithreadProtected(true);
+        }
+
+        return device;
     }
 
-    private IDirect3DDevice CreateWinRtDevice(Device d3dDevice)
+    private static IDirect3DDevice CreateWinRtDevice(ID3D11Device d3dDevice)
     {
-        using var dxgiDevice = d3dDevice.QueryInterface<SharpDX.DXGI.Device>();
+        using var dxgiDevice = d3dDevice.QueryInterface<IDXGIDevice>();
         int hr = CreateDirect3D11DeviceFromDXGIDevice(dxgiDevice.NativePointer, out IntPtr graphicsDevicePtr);
         if (hr < 0)
         {

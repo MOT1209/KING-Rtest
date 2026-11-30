@@ -98,6 +98,38 @@ public sealed class RecordingPipelineWiringTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, false)]
+    public async Task GpuSurfaces_AreOnlyUsedWhenRequestedAndNoOverlayIsDrawn(bool gpuRequested, bool webcamEnabled, bool expected)
+    {
+        using var engine = CreateEngine();
+        var options = TestRecordingOptions.Create(_outputDirectory);
+        options = options with
+        {
+            UseGpuEncoding = gpuRequested,
+            WebcamSettings = options.WebcamSettings with { IsEnabled = webcamEnabled },
+        };
+
+        await engine.StartRecordingAsync(options);
+
+        Assert.Equal(expected, _encoder.Settings!.UseGpuSurfaces);
+    }
+
+    [Fact]
+    public async Task Recording_StartsTheOverlayWithTheFrameSize_AndStopsItOnStop()
+    {
+        _capture.CaptureSize = new Size(1280, 720);
+        using var engine = CreateEngine();
+
+        await engine.StartRecordingAsync(TestRecordingOptions.Create(_outputDirectory));
+        Assert.Equal(1, _compositor.StartCount);
+
+        await engine.StopRecordingAsync();
+        Assert.Equal(1, _compositor.StopCount);
+    }
+
+    [Theory]
     [InlineData(1920, 1080, 60, VideoQuality.High, 14_929_920)]
     [InlineData(1920, 1080, 30, VideoQuality.Low, 3_110_400)]
     [InlineData(640, 480, 30, VideoQuality.Low, 2_000_000)]

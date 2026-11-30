@@ -39,6 +39,14 @@ internal sealed class FakeScreenCaptureService : IScreenCaptureService
 
     public Size ResolveCaptureSize(RecordingOptions options) => CaptureSize;
 
+    public int StillCount { get; private set; }
+
+    public Task<KINGRecorder.Core.Media.CapturedImage> CaptureStillAsync(RecordingOptions options, CancellationToken ct = default)
+    {
+        StillCount++;
+        return Task.FromResult(new KINGRecorder.Core.Media.CapturedImage(2, 2, new byte[16]));
+    }
+
     /// <summary>Simulates the captured window being closed by the user.</summary>
     public void RaiseCaptureSourceClosed() => CaptureSourceClosed?.Invoke(this, EventArgs.Empty);
 
@@ -83,6 +91,12 @@ internal sealed class FakeScreenCaptureService : IScreenCaptureService
 internal sealed class FakeAudioCaptureService : IAudioCaptureService
 {
     public event EventHandler<AudioDataEventArgs>? AudioDataAvailable
+    {
+        add { }
+        remove { }
+    }
+
+    public event EventHandler<AudioLevelsEventArgs>? LevelsUpdated
     {
         add { }
         remove { }
@@ -169,13 +183,17 @@ internal sealed class FakeEncoderService : IEncoderService
 
     public bool IncludeAudio { get; private set; }
 
-    public async Task InitializeAsync(string outputPath, int width, int height, int fps, int bitrateBps, bool includeAudio, CancellationToken ct = default)
+    public EncoderSettings? Settings { get; private set; }
+
+    public async Task InitializeAsync(EncoderSettings settings, CancellationToken ct = default)
     {
         InitializeCount++;
+        Settings = settings;
+        var outputPath = settings.OutputPath;
         OutputPath = outputPath;
-        Width = width;
-        Height = height;
-        IncludeAudio = includeAudio;
+        Width = settings.Width;
+        Height = settings.Height;
+        IncludeAudio = settings.IncludeAudio;
 
         InitializationEntered.TrySetResult();
 
@@ -216,6 +234,14 @@ internal sealed class FakeEncoderService : IEncoderService
     {
     }
 
+    public int PauseCount { get; private set; }
+
+    public int ResumeCount { get; private set; }
+
+    public void Pause() => PauseCount++;
+
+    public void Resume() => ResumeCount++;
+
     public Task FinalizeAsync(CancellationToken ct = default)
     {
         FinalizeCount++;
@@ -234,11 +260,32 @@ internal sealed class FakeVideoCompositor : IVideoCompositor
 {
     public bool IsDisposed { get; private set; }
 
-    public void Initialize(int outputWidth, int outputHeight)
+    public bool IsActive { get; private set; }
+
+    public int StartCount { get; private set; }
+
+    public int StopCount { get; private set; }
+
+    public WebcamOverlaySettings? Settings { get; private set; }
+
+    public Task StartAsync(RecordingOptions options, int frameWidth, int frameHeight, CancellationToken ct = default)
+    {
+        StartCount++;
+        Settings = options.WebcamSettings;
+        IsActive = options.WebcamSettings.IsEnabled;
+        return Task.CompletedTask;
+    }
+
+    public void ComposeInto(Span<byte> bgraFrame, int width, int height, int stride)
     {
     }
 
-    public IntPtr Composite(IntPtr screenSurface, IntPtr? webcamSurface, WebcamOverlaySettings overlaySettings) => IntPtr.Zero;
+    public Task StopAsync(CancellationToken ct = default)
+    {
+        StopCount++;
+        IsActive = false;
+        return Task.CompletedTask;
+    }
 
     public void Dispose() => IsDisposed = true;
 }
@@ -261,4 +308,43 @@ internal static class TestRecordingOptions
         Quality: VideoQuality.High,
         Acceleration: HardwareAccelerationMode.Auto,
         OutputDirectory: outputDirectory);
+}
+
+internal sealed class FakeWebcamService : IWebcamService
+{
+    public bool IsPreviewing { get; private set; }
+
+    public Exception? StartFailure { get; set; }
+
+    public int StartCount { get; private set; }
+
+    public int StopCount { get; private set; }
+
+    public KINGRecorder.Core.Media.CapturedImage? LatestFrame { get; set; }
+
+    public Task<IReadOnlyList<CameraInfo>> GetAvailableCamerasAsync(CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<CameraInfo>>(new[] { new CameraInfo("cam-1", "Fake camera") });
+
+    public Task StartCameraAsync(string? deviceId = null, CancellationToken ct = default)
+    {
+        StartCount++;
+        if (StartFailure is not null)
+        {
+            throw StartFailure;
+        }
+
+        IsPreviewing = true;
+        return Task.CompletedTask;
+    }
+
+    public Task StopCameraAsync(CancellationToken ct = default)
+    {
+        StopCount++;
+        IsPreviewing = false;
+        return Task.CompletedTask;
+    }
+
+    public void Dispose()
+    {
+    }
 }

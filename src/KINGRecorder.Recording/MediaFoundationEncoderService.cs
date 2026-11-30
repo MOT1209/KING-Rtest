@@ -5,11 +5,13 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
-using SharpDX.Direct3D11;
-using SharpDX.MediaFoundation;
+using Vortice.Direct3D11;
+using Vortice.DXGI;
+using Vortice.MediaFoundation;
 using KINGRecorder.Core.Exceptions;
 using KINGRecorder.Core.Interfaces;
 using KINGRecorder.Core.Timing;
+using KINGRecorder.Recording.Timeline;
 
 namespace KINGRecorder.Recording;
 
@@ -32,23 +34,18 @@ namespace KINGRecorder.Recording;
 /// </remarks>
 public sealed class MediaFoundationEncoderService : IEncoderService
 {
-    // Media Foundation attribute GUIDs that SharpDX does not expose under a stable name.
-    private static readonly Guid MfReadwriteEnableHardwareTransforms = new("a634a91c-822b-41b9-a494-4de4643612b0");
-    private static readonly Guid MfMtDefaultStride = new("644b4e48-1e02-4516-b0eb-c01ca9d49ac6");
-    private static readonly Guid MfMtPixelAspectRatio = new("c6376a1e-8d0a-4027-be45-6d9a0ad39bb6");
-    private static readonly Guid MfMtAudioBlockAlignment = new("322de230-9eeb-43bd-ab7a-ff412251541d");
-    private static readonly Guid MfMtAudioAvgBytesPerSecond = new("1aab75c8-cfef-451c-ab95-ac034b8e1731");
 
     /// <summary>AAC encoder output: 128 kbit/s = 16000 bytes/s (one of the four rates the MFT accepts).</summary>
     private const int AacBytesPerSecond = 16000;
 
     private readonly ILogger<MediaFoundationEncoderService> _logger;
+    private readonly IVideoCompositor _compositor;
     private readonly object _sync = new();
 
     private bool _mediaFoundationStarted;
     private bool _disposed;
 
-    private SinkWriter? _sinkWriter;
+    private IMFSinkWriter? _sinkWriter;
     private int _videoStreamIndex = -1;
     private int _audioStreamIndex = -1;
     private bool _writing;
@@ -57,150 +54,232 @@ public sealed class MediaFoundationEncoderService : IEncoderService
     private int _width;
     private int _height;
     private long _frameDuration;
-    private TimeSpan _baseTime;
+    private PauseTimeline? _timeline;
     private long _nextVideoTime;
     private long _videoFramesWritten;
     private long _videoFramesDropped;
     private long _audioBlocksWritten;
     private int _writeErrors;
 
-    private Texture2D? _staging;
+    private ID3D11Texture2D? _staging;
     private IntPtr _stagingDevice;
 
-    public MediaFoundationEncoderService(ILogger<MediaFoundationEncoderService> logger)
+    private EncoderSettings? _settings;
+    private IMFDXGIDeviceManager? _deviceManager;
+
+    /// <summary>GPU mode requested and the sink writer not created yet (it needs the capture device of the first frame).</summary>
+    private bool _awaitingGpuDevice;
+
+    /// <summary>The sink writer was created with a DXGI device manager; frames are passed as GPU surfaces.</summary>
+    private bool _gpuSurfaces;
+
+    private static readonly Guid Id3D11Texture2DGuid = new("6F15AAF2-D208-4E89-9AB4-489535D34F9C");
+
+    public MediaFoundationEncoderService(ILogger<MediaFoundationEncoderService> logger, IVideoCompositor compositor)
     {
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _compositor = compositor ?? throw new ArgumentNullException(nameof(compositor));
     }
 
-    public Task InitializeAsync(string outputPath, int width, int height, int fps, int bitrateBps, bool includeAudio, CancellationToken ct = default)
+    public Task InitializeAsync(EncoderSettings settings, CancellationToken ct = default)
     {
+        ArgumentNullException.ThrowIfNull(settings);
         ct.ThrowIfCancellationRequested();
-        if (string.IsNullOrWhiteSpace(outputPath))
+        if (string.IsNullOrWhiteSpace(settings.OutputPath))
         {
-            throw new ArgumentException("An output path is required.", nameof(outputPath));
+            throw new ArgumentException("An output path is required.", nameof(settings));
         }
 
-        if (width <= 0 || height <= 0 || (width & 1) != 0 || (height & 1) != 0)
+        if (settings.Width <= 0 || settings.Height <= 0 || (settings.Width & 1) != 0 || (settings.Height & 1) != 0)
         {
-            throw new ArgumentOutOfRangeException(nameof(width), $"H.264 needs positive, even frame dimensions; got {width}x{height}.");
+            throw new ArgumentOutOfRangeException(nameof(settings), $"H.264 needs positive, even frame dimensions; got {settings.Width}x{settings.Height}.");
         }
 
-        if (fps <= 0)
+        if (settings.Fps <= 0)
         {
-            throw new ArgumentOutOfRangeException(nameof(fps), fps, "The frame rate must be positive.");
+            throw new ArgumentOutOfRangeException(nameof(settings), settings.Fps, "The frame rate must be positive.");
         }
 
         lock (_sync)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            if (_sinkWriter is not null)
+            if (_writing)
             {
                 throw new InvalidOperationException("The encoder is already initialized.");
             }
 
             try
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outputPath))!);
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(settings.OutputPath))!);
 
                 if (!_mediaFoundationStarted)
                 {
-                    MediaManager.Startup();
+                    MediaFactory.MFStartup().CheckError();
                     _mediaFoundationStarted = true;
                 }
 
-                _width = width;
-                _height = height;
-                _includeAudio = includeAudio;
-                _frameDuration = TimeSpan.TicksPerSecond / fps;
+                _settings = settings;
+                _width = settings.Width;
+                _height = settings.Height;
+                _includeAudio = settings.IncludeAudio;
+                _frameDuration = TimeSpan.TicksPerSecond / settings.Fps;
                 _nextVideoTime = 0;
                 _videoFramesWritten = 0;
                 _videoFramesDropped = 0;
                 _audioBlocksWritten = 0;
                 _writeErrors = 0;
+                _gpuSurfaces = false;
 
-                using (var attributes = new MediaAttributes(1))
+                if (settings.UseGpuSurfaces)
                 {
-                    attributes.Set(MfReadwriteEnableHardwareTransforms, 1);
-                    _sinkWriter = MediaFactory.CreateSinkWriterFromURL(outputPath, null, attributes);
+                    // The DXGI device manager must wrap the device the frames live on, which is only known when
+                    // the first frame arrives; the sink writer is created then.
+                    _awaitingGpuDevice = true;
                 }
-
-                using (var videoOut = new MediaType())
+                else
                 {
-                    videoOut.Set(MediaTypeAttributeKeys.MajorType, MediaTypeGuids.Video);
-                    videoOut.Set(MediaTypeAttributeKeys.Subtype, VideoFormatGuids.H264);
-                    videoOut.Set(MediaTypeAttributeKeys.AvgBitrate, bitrateBps > 0 ? bitrateBps : 10_000_000);
-                    videoOut.Set(MediaTypeAttributeKeys.InterlaceMode, 2); // MFVideoInterlace_Progressive
-                    videoOut.Set(MediaTypeAttributeKeys.FrameSize, Pack(_width, _height));
-                    videoOut.Set(MediaTypeAttributeKeys.FrameRate, Pack(fps, 1));
-                    videoOut.Set(MfMtPixelAspectRatio, Pack(1, 1));
-                    _sinkWriter.AddStream(videoOut, out _videoStreamIndex);
+                    _awaitingGpuDevice = false;
+                    CreateSinkWriter(device: null);
                 }
-
-                using (var videoIn = new MediaType())
-                {
-                    videoIn.Set(MediaTypeAttributeKeys.MajorType, MediaTypeGuids.Video);
-                    videoIn.Set(MediaTypeAttributeKeys.Subtype, VideoFormatGuids.Rgb32);
-                    videoIn.Set(MediaTypeAttributeKeys.InterlaceMode, 2);
-                    videoIn.Set(MediaTypeAttributeKeys.FrameSize, Pack(_width, _height));
-                    videoIn.Set(MediaTypeAttributeKeys.FrameRate, Pack(fps, 1));
-                    videoIn.Set(MfMtPixelAspectRatio, Pack(1, 1));
-
-                    // Positive stride = top-down rows. Without it RGB input is treated as bottom-up and the
-                    // recording comes out upside down.
-                    videoIn.Set(MfMtDefaultStride, _width * 4);
-                    _sinkWriter.SetInputMediaType(_videoStreamIndex, videoIn, null);
-                }
-
-                if (includeAudio)
-                {
-                    using (var audioOut = new MediaType())
-                    {
-                        audioOut.Set(MediaTypeAttributeKeys.MajorType, MediaTypeGuids.Audio);
-                        audioOut.Set(MediaTypeAttributeKeys.Subtype, AudioFormatGuids.Aac);
-                        audioOut.Set(MediaTypeAttributeKeys.AudioSamplesPerSecond, AudioDataEventArgs.SampleRate);
-                        audioOut.Set(MediaTypeAttributeKeys.AudioNumChannels, AudioDataEventArgs.Channels);
-                        audioOut.Set(MediaTypeAttributeKeys.AudioBitsPerSample, AudioDataEventArgs.BitsPerSample);
-                        audioOut.Set(MfMtAudioAvgBytesPerSecond, AacBytesPerSecond);
-                        _sinkWriter.AddStream(audioOut, out _audioStreamIndex);
-                    }
-
-                    using (var audioIn = new MediaType())
-                    {
-                        audioIn.Set(MediaTypeAttributeKeys.MajorType, MediaTypeGuids.Audio);
-                        audioIn.Set(MediaTypeAttributeKeys.Subtype, AudioFormatGuids.Pcm);
-                        audioIn.Set(MediaTypeAttributeKeys.AudioSamplesPerSecond, AudioDataEventArgs.SampleRate);
-                        audioIn.Set(MediaTypeAttributeKeys.AudioNumChannels, AudioDataEventArgs.Channels);
-                        audioIn.Set(MediaTypeAttributeKeys.AudioBitsPerSample, AudioDataEventArgs.BitsPerSample);
-                        audioIn.Set(MfMtAudioBlockAlignment, AudioDataEventArgs.BlockAlign);
-                        audioIn.Set(MfMtAudioAvgBytesPerSecond, AudioDataEventArgs.BytesPerSecond);
-                        _sinkWriter.SetInputMediaType(_audioStreamIndex, audioIn, null);
-                    }
-                }
-
-                _sinkWriter.BeginWriting();
 
                 // Everything captured from now on lands at a non-negative time in the file.
-                _baseTime = SystemClock.Now;
+                _timeline = new PauseTimeline(SystemClock.Now);
                 _writing = true;
 
                 _logger.LogInformation(
-                    "Media Foundation encoder initialized: {Path} ({Width}x{Height} @ {Fps} fps, {Bitrate} bit/s, audio={Audio}).",
-                    outputPath,
+                    "Media Foundation encoder initialized: {Path} ({Width}x{Height} @ {Fps} fps, {Bitrate} bit/s, audio={Audio}, gpuSurfaces={Gpu}).",
+                    settings.OutputPath,
                     _width,
                     _height,
-                    fps,
-                    bitrateBps,
-                    includeAudio);
+                    settings.Fps,
+                    settings.BitrateBps,
+                    settings.IncludeAudio,
+                    settings.UseGpuSurfaces);
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Failed to initialize the Media Foundation encoder for {Path}.", outputPath);
+                _logger.LogError(ex, "Failed to initialize the Media Foundation encoder for {Path}.", settings.OutputPath);
                 ReleaseSession();
                 throw new VideoEncoderException("Media Foundation encoder initialization failed.", ex);
             }
         }
 
         return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Creates the sink writer and its streams. With a <paramref name="device"/>, a DXGI device manager is attached
+    /// so the encoder accepts GPU surfaces from that device. Must be called under <see cref="_sync"/>.
+    /// </summary>
+    private void CreateSinkWriter(ID3D11Device? device)
+    {
+        var settings = _settings ?? throw new InvalidOperationException("The encoder has no settings.");
+        try
+        {
+            using (var attributes = MediaFactory.MFCreateAttributes(2))
+            {
+                attributes.Set(SinkWriterAttributeKeys.ReadwriteEnableHardwareTransforms, 1u);
+                if (device is not null)
+                {
+                    _deviceManager = MediaFactory.MFCreateDXGIDeviceManager();
+                    _deviceManager.ResetDevice(device).CheckError();
+                    attributes.Set(SinkWriterAttributeKeys.D3DManager, _deviceManager);
+                }
+
+                _sinkWriter = MediaFactory.MFCreateSinkWriterFromURL(settings.OutputPath, null, attributes);
+            }
+
+            using (var videoOut = MediaFactory.MFCreateMediaType())
+            {
+                videoOut.Set(MediaTypeAttributeKeys.MajorType, MediaTypeGuids.Video);
+                videoOut.Set(MediaTypeAttributeKeys.Subtype, VideoFormatGuids.H264);
+                videoOut.Set(MediaTypeAttributeKeys.AvgBitrate, (uint)(settings.BitrateBps > 0 ? settings.BitrateBps : 10_000_000));
+                videoOut.Set(MediaTypeAttributeKeys.InterlaceMode, 2u); // MFVideoInterlace_Progressive
+                videoOut.Set(MediaTypeAttributeKeys.FrameSize, Pack(_width, _height));
+                videoOut.Set(MediaTypeAttributeKeys.FrameRate, Pack(settings.Fps, 1));
+                videoOut.Set(MediaTypeAttributeKeys.PixelAspectRatio, Pack(1, 1));
+                _videoStreamIndex = _sinkWriter.AddStream(videoOut);
+            }
+
+            using (var videoIn = MediaFactory.MFCreateMediaType())
+            {
+                videoIn.Set(MediaTypeAttributeKeys.MajorType, MediaTypeGuids.Video);
+                videoIn.Set(MediaTypeAttributeKeys.Subtype, VideoFormatGuids.Rgb32);
+                videoIn.Set(MediaTypeAttributeKeys.InterlaceMode, 2u);
+                videoIn.Set(MediaTypeAttributeKeys.FrameSize, Pack(_width, _height));
+                videoIn.Set(MediaTypeAttributeKeys.FrameRate, Pack(settings.Fps, 1));
+                videoIn.Set(MediaTypeAttributeKeys.PixelAspectRatio, Pack(1, 1));
+
+                // Positive stride = top-down rows. Without it RGB input is treated as bottom-up and the
+                // recording comes out upside down.
+                videoIn.Set(MediaTypeAttributeKeys.DefaultStride, (uint)(_width * 4));
+                _sinkWriter.SetInputMediaType(_videoStreamIndex, videoIn, null);
+            }
+
+            if (settings.IncludeAudio)
+            {
+                using (var audioOut = MediaFactory.MFCreateMediaType())
+                {
+                    audioOut.Set(MediaTypeAttributeKeys.MajorType, MediaTypeGuids.Audio);
+                    audioOut.Set(MediaTypeAttributeKeys.Subtype, AudioFormatGuids.Aac);
+                    audioOut.Set(MediaTypeAttributeKeys.AudioSamplesPerSecond, (uint)AudioDataEventArgs.SampleRate);
+                    audioOut.Set(MediaTypeAttributeKeys.AudioNumChannels, (uint)AudioDataEventArgs.Channels);
+                    audioOut.Set(MediaTypeAttributeKeys.AudioBitsPerSample, (uint)AudioDataEventArgs.BitsPerSample);
+                    audioOut.Set(MediaTypeAttributeKeys.AudioAvgBytesPerSecond, (uint)AacBytesPerSecond);
+                    _audioStreamIndex = _sinkWriter.AddStream(audioOut);
+                }
+
+                using (var audioIn = MediaFactory.MFCreateMediaType())
+                {
+                    audioIn.Set(MediaTypeAttributeKeys.MajorType, MediaTypeGuids.Audio);
+                    audioIn.Set(MediaTypeAttributeKeys.Subtype, AudioFormatGuids.Pcm);
+                    audioIn.Set(MediaTypeAttributeKeys.AudioSamplesPerSecond, (uint)AudioDataEventArgs.SampleRate);
+                    audioIn.Set(MediaTypeAttributeKeys.AudioNumChannels, (uint)AudioDataEventArgs.Channels);
+                    audioIn.Set(MediaTypeAttributeKeys.AudioBitsPerSample, (uint)AudioDataEventArgs.BitsPerSample);
+                    audioIn.Set(MediaTypeAttributeKeys.AudioBlockAlignment, (uint)AudioDataEventArgs.BlockAlign);
+                    audioIn.Set(MediaTypeAttributeKeys.AudioAvgBytesPerSecond, (uint)AudioDataEventArgs.BytesPerSecond);
+                    _sinkWriter.SetInputMediaType(_audioStreamIndex, audioIn, null);
+                }
+            }
+
+            _sinkWriter.BeginWriting();
+            _gpuSurfaces = device is not null;
+        }
+        catch
+        {
+            _sinkWriter?.Dispose();
+            _sinkWriter = null;
+            _deviceManager?.Dispose();
+            _deviceManager = null;
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// GPU mode: creates the sink writer on the device of the first frame. When that fails (no hardware encoder that
+    /// accepts DXGI surfaces, driver issues) the recording continues on the CPU path.
+    /// </summary>
+    private void EnsureWriterForFrame(IntPtr texturePointer)
+    {
+        if (!_awaitingGpuDevice)
+        {
+            return;
+        }
+
+        _awaitingGpuDevice = false;
+        try
+        {
+            Marshal.AddRef(texturePointer);
+            using var texture = new ID3D11Texture2D(texturePointer);
+            using var device = texture.Device;
+            CreateSinkWriter(device);
+            _logger.LogInformation("Encoding GPU surfaces directly (zero-copy).");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "The GPU surface encoder could not be set up; falling back to the CPU path.");
+            CreateSinkWriter(device: null);
+        }
     }
 
     public void WriteVideoSample(IntPtr texturePointer, Rectangle sourceRegion, TimeSpan timestamp)
@@ -212,16 +291,12 @@ public sealed class MediaFoundationEncoderService : IEncoderService
 
         lock (_sync)
         {
-            if (!_writing || _sinkWriter is null)
+            if (!_writing || _timeline is null || !_timeline.TryMap(timestamp, out var fileTime))
             {
                 return;
             }
 
-            var time = (timestamp - _baseTime).Ticks;
-            if (time < 0)
-            {
-                return;
-            }
+            var time = fileTime.Ticks;
 
             // The capture rate can exceed the configured frame rate (a 144 Hz display); keep at most one frame per slot.
             if (_videoFramesWritten > 0 && time < _nextVideoTime - (_frameDuration / 2))
@@ -232,7 +307,16 @@ public sealed class MediaFoundationEncoderService : IEncoderService
 
             try
             {
-                EncodeFrame(texturePointer, sourceRegion, time);
+                EnsureWriterForFrame(texturePointer);
+                if (_gpuSurfaces)
+                {
+                    EncodeGpuFrame(texturePointer, sourceRegion, time);
+                }
+                else
+                {
+                    EncodeFrame(texturePointer, sourceRegion, time);
+                }
+
                 _videoFramesWritten++;
                 _nextVideoTime = time + _frameDuration;
             }
@@ -253,16 +337,12 @@ public sealed class MediaFoundationEncoderService : IEncoderService
 
         lock (_sync)
         {
-            if (!_writing || _sinkWriter is null || !_includeAudio)
+            if (!_writing || _sinkWriter is null || !_includeAudio || _timeline is null || !_timeline.TryMap(timestamp, out var fileTime))
             {
                 return;
             }
 
-            var time = (timestamp - _baseTime).Ticks;
-            if (time < 0)
-            {
-                return;
-            }
+            var time = fileTime.Ticks;
 
             try
             {
@@ -276,14 +356,45 @@ public sealed class MediaFoundationEncoderService : IEncoderService
         }
     }
 
+    public void Pause()
+    {
+        lock (_sync)
+        {
+            if (_writing && _timeline is { IsPaused: false } timeline)
+            {
+                timeline.Pause(SystemClock.Now);
+                _logger.LogInformation("Encoder timeline paused.");
+            }
+        }
+    }
+
+    public void Resume()
+    {
+        lock (_sync)
+        {
+            if (_writing && _timeline is { IsPaused: true } timeline)
+            {
+                timeline.Resume(SystemClock.Now);
+                _logger.LogInformation("Encoder timeline resumed.");
+            }
+        }
+    }
+
     public Task FinalizeAsync(CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         lock (_sync)
         {
-            if (_sinkWriter is null || !_writing)
+            if (!_writing)
             {
                 return Task.CompletedTask;
+            }
+
+            if (_sinkWriter is null)
+            {
+                // GPU mode and not a single frame arrived: there is no file to finalize.
+                ReleaseSession();
+                throw new VideoEncoderException("Media Foundation encoder finalization failed: no video frame was captured.");
             }
 
             try
@@ -340,7 +451,7 @@ public sealed class MediaFoundationEncoderService : IEncoderService
             {
                 try
                 {
-                    MediaManager.Shutdown();
+                    MediaFactory.MFShutdown();
                 }
                 catch (Exception ex)
                 {
@@ -356,40 +467,35 @@ public sealed class MediaFoundationEncoderService : IEncoderService
     {
         // The pointer belongs to the capture frame; take our own reference for the lifetime of the wrapper.
         Marshal.AddRef(texturePointer);
-        using var source = new Texture2D(texturePointer);
+        using var source = new ID3D11Texture2D(texturePointer);
         using var device = source.Device;
-        var context = device.ImmediateContext;
+        using var context = device.ImmediateContext;
 
         EnsureStagingTexture(device);
 
         var sourceDescription = source.Description;
-        var copyWidth = Math.Min(Math.Min(sourceRegion.Width, _width), sourceDescription.Width - sourceRegion.X);
-        var copyHeight = Math.Min(Math.Min(sourceRegion.Height, _height), sourceDescription.Height - sourceRegion.Y);
+        var copyWidth = Math.Min(Math.Min(sourceRegion.Width, _width), (int)sourceDescription.Width - sourceRegion.X);
+        var copyHeight = Math.Min(Math.Min(sourceRegion.Height, _height), (int)sourceDescription.Height - sourceRegion.Y);
         if (copyWidth <= 0 || copyHeight <= 0)
         {
             throw new InvalidOperationException($"The frame region {sourceRegion} lies outside the {sourceDescription.Width}x{sourceDescription.Height} texture.");
         }
 
         context.CopySubresourceRegion(
+            _staging!,
+            0,
+            0,
+            0,
+            0,
             source,
             0,
-            new ResourceRegion
-            {
-                Left = sourceRegion.X,
-                Top = sourceRegion.Y,
-                Front = 0,
-                Right = sourceRegion.X + copyWidth,
-                Bottom = sourceRegion.Y + copyHeight,
-                Back = 1,
-            },
-            _staging!,
-            0);
+            new Vortice.Mathematics.Box(sourceRegion.X, sourceRegion.Y, 0, sourceRegion.X + copyWidth, sourceRegion.Y + copyHeight, 1));
 
         var stride = _width * 4;
         var bufferLength = stride * _height;
-        using var buffer = MediaFactory.CreateMemoryBuffer(bufferLength);
-        var destination = buffer.Lock(out _, out _);
-        var mapped = context.MapSubresource(_staging!, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
+        using var buffer = MediaFactory.MFCreateMemoryBuffer(bufferLength);
+        buffer.Lock(out var destination, out _, out _);
+        var mapped = context.Map(_staging!, 0, MapMode.Read, Vortice.Direct3D11.MapFlags.None);
         try
         {
             var rowBytes = copyWidth * 4;
@@ -411,20 +517,91 @@ public sealed class MediaFoundationEncoderService : IEncoderService
         }
         finally
         {
-            context.UnmapSubresource(_staging!, 0);
+            context.Unmap(_staging!, 0);
+        }
+
+        try
+        {
+            // Overlays (the webcam picture-in-picture) are drawn on the system-memory copy of the frame.
+            _compositor.ComposeInto(new Span<byte>((byte*)destination, bufferLength), _width, _height, stride);
+        }
+        finally
+        {
             buffer.Unlock();
         }
 
         buffer.CurrentLength = bufferLength;
 
-        using var sample = MediaFactory.CreateSample();
+        using var sample = MediaFactory.MFCreateSample();
         sample.AddBuffer(buffer);
         sample.SampleTime = time;
         sample.SampleDuration = _frameDuration;
         _sinkWriter!.WriteSample(_videoStreamIndex, sample);
     }
 
-    private void EnsureStagingTexture(SharpDX.Direct3D11.Device device)
+    /// <summary>
+    /// GPU mode: copies the frame region into a fresh GPU texture (the capture frame is recycled after this call)
+    /// and hands it to Media Foundation as a DXGI surface buffer. Colour conversion and encoding stay on the GPU.
+    /// </summary>
+    private void EncodeGpuFrame(IntPtr texturePointer, Rectangle sourceRegion, long time)
+    {
+        Marshal.AddRef(texturePointer);
+        using var source = new ID3D11Texture2D(texturePointer);
+        using var device = source.Device;
+        using var context = device.ImmediateContext;
+
+        var sourceDescription = source.Description;
+        var copyWidth = Math.Min(Math.Min(sourceRegion.Width, _width), (int)sourceDescription.Width - sourceRegion.X);
+        var copyHeight = Math.Min(Math.Min(sourceRegion.Height, _height), (int)sourceDescription.Height - sourceRegion.Y);
+        if (copyWidth <= 0 || copyHeight <= 0)
+        {
+            throw new InvalidOperationException($"The frame region {sourceRegion} lies outside the {sourceDescription.Width}x{sourceDescription.Height} texture.");
+        }
+
+        // A new texture per frame: Media Foundation may still read the previous one asynchronously.
+        using var target = device.CreateTexture2D(
+            format: Format.B8G8R8A8_UNorm,
+            width: (uint)_width,
+            height: (uint)_height,
+            arraySize: 1,
+            mipLevels: 1,
+            initialData: null,
+            bindFlags: BindFlags.RenderTarget | BindFlags.ShaderResource,
+            miscFlags: ResourceOptionFlags.None,
+            usage: ResourceUsage.Default,
+            cpuAccessFlags: CpuAccessFlags.None);
+
+        if (copyWidth < _width || copyHeight < _height)
+        {
+            // Pad a smaller window with black instead of uninitialised texture memory.
+            using var view = device.CreateRenderTargetView(target);
+            context.ClearRenderTargetView(view, new Vortice.Mathematics.Color4(0f, 0f, 0f, 1f));
+        }
+
+        context.CopySubresourceRegion(
+            target,
+            0,
+            0,
+            0,
+            0,
+            source,
+            0,
+            new Vortice.Mathematics.Box(sourceRegion.X, sourceRegion.Y, 0, sourceRegion.X + copyWidth, sourceRegion.Y + copyHeight, 1));
+
+        using var buffer = MediaFactory.MFCreateDXGISurfaceBuffer(Id3D11Texture2DGuid, target, 0, false);
+        using (var buffer2D = buffer.QueryInterface<IMF2DBuffer>())
+        {
+            buffer.CurrentLength = buffer2D.ContiguousLength;
+        }
+
+        using var sample = MediaFactory.MFCreateSample();
+        sample.AddBuffer(buffer);
+        sample.SampleTime = time;
+        sample.SampleDuration = _frameDuration;
+        _sinkWriter!.WriteSample(_videoStreamIndex, sample);
+    }
+
+    private void EnsureStagingTexture(ID3D11Device device)
     {
         if (_staging is not null && _stagingDevice == device.NativePointer)
         {
@@ -432,26 +609,24 @@ public sealed class MediaFoundationEncoderService : IEncoderService
         }
 
         _staging?.Dispose();
-        _staging = new Texture2D(device, new Texture2DDescription
-        {
-            Width = _width,
-            Height = _height,
-            MipLevels = 1,
-            ArraySize = 1,
-            Format = SharpDX.DXGI.Format.B8G8R8A8_UNorm,
-            SampleDescription = new SharpDX.DXGI.SampleDescription(1, 0),
-            Usage = ResourceUsage.Staging,
-            BindFlags = BindFlags.None,
-            CpuAccessFlags = CpuAccessFlags.Read,
-            OptionFlags = ResourceOptionFlags.None,
-        });
+        _staging = device.CreateTexture2D(
+            format: Format.B8G8R8A8_UNorm,
+            width: (uint)_width,
+            height: (uint)_height,
+            arraySize: 1,
+            mipLevels: 1,
+            initialData: null,
+            bindFlags: BindFlags.None,
+            miscFlags: ResourceOptionFlags.None,
+            usage: ResourceUsage.Staging,
+            cpuAccessFlags: CpuAccessFlags.Read);
         _stagingDevice = device.NativePointer;
     }
 
     private void WriteAudioBuffer(byte[] audioBuffer, int length, long time)
     {
-        using var buffer = MediaFactory.CreateMemoryBuffer(length);
-        var destination = buffer.Lock(out _, out _);
+        using var buffer = MediaFactory.MFCreateMemoryBuffer(length);
+        buffer.Lock(out var destination, out _, out _);
         try
         {
             Marshal.Copy(audioBuffer, 0, destination, length);
@@ -463,7 +638,7 @@ public sealed class MediaFoundationEncoderService : IEncoderService
 
         buffer.CurrentLength = length;
 
-        using var sample = MediaFactory.CreateSample();
+        using var sample = MediaFactory.MFCreateSample();
         sample.AddBuffer(buffer);
         sample.SampleTime = time;
         sample.SampleDuration = (long)((double)length / AudioDataEventArgs.BytesPerSecond * TimeSpan.TicksPerSecond);
@@ -497,10 +672,16 @@ public sealed class MediaFoundationEncoderService : IEncoderService
         _videoStreamIndex = -1;
         _audioStreamIndex = -1;
 
+        _deviceManager?.Dispose();
+        _deviceManager = null;
+        _awaitingGpuDevice = false;
+        _gpuSurfaces = false;
+
         _staging?.Dispose();
         _staging = null;
         _stagingDevice = IntPtr.Zero;
+        _timeline = null;
     }
 
-    private static long Pack(int high, int low) => ((long)high << 32) | (uint)low;
+    private static ulong Pack(int high, int low) => ((ulong)(uint)high << 32) | (uint)low;
 }

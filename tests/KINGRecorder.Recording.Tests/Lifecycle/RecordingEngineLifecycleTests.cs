@@ -156,16 +156,47 @@ public sealed class RecordingEngineLifecycleTests : IDisposable
     }
 
     [Fact]
-    public async Task PauseRecording_WhileRecording_ReportsNotSupportedAndKeepsRecording()
+    public async Task PauseAndResume_SuspendTheEncoderTimelineAndTheDuration()
     {
         _encoder.WriteOutputFile = true;
         using var engine = CreateEngine();
         await engine.StartRecordingAsync(CreateOptions());
 
-        await Assert.ThrowsAsync<NotSupportedException>(() => engine.PauseRecordingAsync());
+        await engine.PauseRecordingAsync();
+
+        Assert.Equal(RecordingState.Paused, engine.State);
+        Assert.Equal(1, _encoder.PauseCount);
+        var pausedDuration = engine.ElapsedDuration;
+        await Task.Delay(50);
+        Assert.Equal(pausedDuration, engine.ElapsedDuration);
+
+        await engine.ResumeRecordingAsync();
 
         Assert.Equal(RecordingState.Recording, engine.State);
-        Assert.NotEqual(TimeSpan.Zero, engine.ElapsedDuration);
+        Assert.Equal(1, _encoder.ResumeCount);
+    }
+
+    [Fact]
+    public async Task StopRecording_WhilePaused_FinalizesTheRecording()
+    {
+        _encoder.WriteOutputFile = true;
+        using var engine = CreateEngine();
+        await engine.StartRecordingAsync(CreateOptions());
+        await engine.PauseRecordingAsync();
+
+        var item = await engine.StopRecordingAsync();
+
+        Assert.Equal(RecordingState.Idle, engine.State);
+        Assert.Equal(1, _encoder.FinalizeCount);
+        Assert.True(File.Exists(item.FilePath));
+    }
+
+    [Fact]
+    public async Task PauseRecording_WhenIdle_ThrowsInvalidOperationException()
+    {
+        using var engine = CreateEngine();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => engine.PauseRecordingAsync());
     }
 
     [Fact]
@@ -360,11 +391,19 @@ public sealed class RecordingEngineLifecycleTests : IDisposable
     }
 
     [Fact]
-    public async Task CaptureScreenshot_IsHonestlyNotImplemented()
+    public async Task CaptureScreenshot_SavesAPngInTheOutputDirectory()
     {
         using var engine = CreateEngine();
 
-        await Assert.ThrowsAsync<NotSupportedException>(() => engine.CaptureScreenshotAsync(CreateOptions()));
+        var path = await engine.CaptureScreenshotAsync(CreateOptions());
+
+        Assert.Equal(1, _capture.StillCount);
+        Assert.StartsWith(_outputDirectory, path, StringComparison.OrdinalIgnoreCase);
+        Assert.EndsWith(".png", path, StringComparison.OrdinalIgnoreCase);
+        var bytes = File.ReadAllBytes(path);
+        Assert.Equal(0x89, bytes[0]);
+        Assert.Equal((byte)'P', bytes[1]);
+        Assert.Equal(RecordingState.Idle, engine.State);
     }
 
     private static async Task<Exception?> CaptureOutcomeAsync(Task task)

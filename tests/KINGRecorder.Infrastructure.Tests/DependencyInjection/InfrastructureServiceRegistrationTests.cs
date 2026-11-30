@@ -26,4 +26,16 @@ public class InfrastructureServiceRegistrationTests
 
         Assert.Same(first, second);
     }
+
+    [Fact]
+    public void AddKingRecorderInfrastructure_RegistersTheRecordingLibrary()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
+        services.AddKingRecorderInfrastructure();
+
+        using var provider = services.BuildServiceProvider();
+
+        Assert.NotNull(provider.GetRequiredService<KINGRecorder.Infrastructure.Library.RecordingLibrary>());
+    }
 }

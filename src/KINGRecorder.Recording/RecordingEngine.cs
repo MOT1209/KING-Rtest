@@ -8,6 +8,7 @@ using Microsoft.Extensions.Logging;
 using KINGRecorder.Core.Enums;
 using KINGRecorder.Core.Exceptions;
 using KINGRecorder.Core.Interfaces;
+using KINGRecorder.Core.Media;
 using KINGRecorder.Core.Models;
 using KINGRecorder.Core.Session;
 using KINGRecorder.Core.State;
@@ -41,9 +42,9 @@ namespace KINGRecorder.Recording;
 /// Pipeline (Phase 4.1): the capture source reports the frame size, the encoder is opened with it, then screen
 /// and audio capture start and feed the encoder directly. Limitations expressed in code rather than in comments:
 /// <list type="bullet">
-/// <item><description>The webcam compositor is not implemented (Phase 2); the registered compositor is unused.</description></item>
-/// <item><description>Pause/resume are not supported yet; <see cref="PauseRecordingAsync"/> throws instead of
-/// pretending to suspend the encoder.</description></item>
+/// <item><description>The webcam overlay (<see cref="IVideoCompositor"/>) is drawn by the encoder on each frame; a camera that
+/// cannot be opened disables the overlay instead of failing the recording.</description></item>
+/// <item><description>Pause/resume remove the paused interval from the file timeline (see <see cref="Timeline.PauseTimeline"/>).</description></item>
 /// <item><description><see cref="DurationUpdated"/> ticks once per second while recording and once more with
 /// the final duration when a session is stopped.</description></item>
 /// </list>
@@ -101,6 +102,7 @@ public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
     private bool _encoderStarted;
     private bool _captureStarted;
     private bool _audioStarted;
+    private bool _compositorStarted;
 
     private int _state = (int)RecordingState.Idle;
     private int _lifecycle = LifecycleRunning;
@@ -240,6 +242,7 @@ public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
             _encoderStarted = false;
             _captureStarted = false;
             _audioStarted = false;
+            _compositorStarted = false;
 
             SetState(RecordingState.Initializing);
 
@@ -272,16 +275,24 @@ public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
                 var frameSize = _screenCapture.ResolveCaptureSize(options);
                 var fps = (int)options.FrameRate;
                 var includeAudio = options.CaptureMicrophone || options.CaptureSystemAudio;
-                await _encoder.InitializeAsync(
+                var encoderSettings = new EncoderSettings(
                     session.OutputPath,
                     frameSize.Width,
                     frameSize.Height,
                     fps,
                     EstimateBitrate(frameSize.Width, frameSize.Height, fps, options.Quality),
-                    includeAudio,
-                    linkedCancellation.Token).ConfigureAwait(false);
+                    includeAudio)
+                {
+                    // Overlays are drawn on the CPU copy, so the zero-copy GPU path is only used without overlays.
+                    UseGpuSurfaces = options.UseGpuEncoding && !options.WebcamSettings.IsEnabled && !options.HighlightClicks,
+                };
+                await _encoder.InitializeAsync(encoderSettings, linkedCancellation.Token).ConfigureAwait(false);
                 _encoderStarted = true;
                 session.RegisterCreatedFile(session.OutputPath);
+
+                // The webcam overlay disables itself (logged) when the camera cannot be opened.
+                _compositorStarted = true;
+                await _compositor.StartAsync(options, frameSize.Width, frameSize.Height, linkedCancellation.Token).ConfigureAwait(false);
 
                 // Subscribe before starting so the first frame (often the only one of a static screen) is kept.
                 _screenCapture.FrameArrived += OnCaptureFrameArrived;
@@ -355,40 +366,59 @@ public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
     }
 
     /// <inheritdoc />
-    /// <exception cref="NotSupportedException">
-    /// Pause is not available yet: the encoder cannot suspend and rebase its timeline. The engine refuses
-    /// to enter <see cref="RecordingState.Paused"/> and the recording keeps running.
-    /// </exception>
-    public Task PauseRecordingAsync(CancellationToken ct = default)
+    /// <remarks>
+    /// Capture keeps running while paused; the encoder drops what is captured during the pause and shifts later
+    /// samples back, so the file plays continuously. The duration excludes paused time.
+    /// </remarks>
+    public async Task PauseRecordingAsync(CancellationToken ct = default)
     {
         ThrowIfShuttingDown();
 
-        var currentState = State;
-        if (currentState != RecordingState.Recording)
+        await _lifecycleGate.WaitAsync(ct).ConfigureAwait(false);
+        try
         {
-            throw new InvalidOperationException($"Cannot pause when in state {currentState}. Only an active recording can be paused.");
+            ThrowIfShuttingDown();
+
+            var currentState = State;
+            if (currentState != RecordingState.Recording)
+            {
+                throw new InvalidOperationException($"Cannot pause when in state {currentState}. Only an active recording can be paused.");
+            }
+
+            _encoder.Pause();
+            _stopwatch.Stop();
+            SetState(RecordingState.Paused);
         }
-
-        _logger.LogWarning("Pause requested while recording, but pausing is not supported yet.");
-
-        throw new NotSupportedException(
-            "Pausing a recording is not supported yet: the encoder cannot suspend its timeline. " +
-            "Stop the recording and start a new one instead.");
+        finally
+        {
+            _lifecycleGate.Release();
+        }
     }
 
     /// <inheritdoc />
-    public Task ResumeRecordingAsync(CancellationToken ct = default)
+    public async Task ResumeRecordingAsync(CancellationToken ct = default)
     {
         ThrowIfShuttingDown();
 
-        var currentState = State;
-        if (currentState != RecordingState.Paused)
+        await _lifecycleGate.WaitAsync(ct).ConfigureAwait(false);
+        try
         {
-            throw new InvalidOperationException($"Cannot resume when in state {currentState}. Only a paused recording can be resumed.");
-        }
+            ThrowIfShuttingDown();
 
-        throw new NotSupportedException(
-            "Resuming a recording is not supported yet, so a recording can never enter the paused state.");
+            var currentState = State;
+            if (currentState != RecordingState.Paused)
+            {
+                throw new InvalidOperationException($"Cannot resume when in state {currentState}. Only a paused recording can be resumed.");
+            }
+
+            _encoder.Resume();
+            _stopwatch.Start();
+            SetState(RecordingState.Recording);
+        }
+        finally
+        {
+            _lifecycleGate.Release();
+        }
     }
 
     public async Task<RecordingItem> StopRecordingAsync(CancellationToken ct = default)
@@ -437,6 +467,12 @@ public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
                     _audioCapture.AudioDataAvailable -= OnAudioDataArrived;
                     await _audioCapture.StopAsync(linkedCancellation.Token).ConfigureAwait(false);
                     _audioStarted = false;
+                }
+
+                if (_compositorStarted)
+                {
+                    await _compositor.StopAsync(linkedCancellation.Token).ConfigureAwait(false);
+                    _compositorStarted = false;
                 }
 
                 if (_encoderStarted)
@@ -544,10 +580,32 @@ public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
         }
     }
 
-    public Task<string> CaptureScreenshotAsync(RecordingOptions options, CancellationToken ct = default)
+    /// <summary>
+    /// Captures one still of the display, window or region in <paramref name="options"/> and saves it as PNG in the
+    /// output directory. Works while idle and while a recording runs (the still uses its own capture session).
+    /// </summary>
+    /// <returns>The full path of the saved PNG.</returns>
+    public async Task<string> CaptureScreenshotAsync(RecordingOptions options, CancellationToken ct = default)
     {
+        ArgumentNullException.ThrowIfNull(options);
         ThrowIfShuttingDown();
-        throw new NotSupportedException("Screenshot capture is scheduled for Phase 5 implementation and will not generate fake outputs.");
+
+        if (string.IsNullOrWhiteSpace(options.OutputDirectory))
+        {
+            throw new ArgumentException("A screenshot output directory is required.", nameof(options));
+        }
+
+        using var linkedCancellation = CreateLinkedCancellationToken(ct);
+        var image = await _screenCapture.CaptureStillAsync(options, linkedCancellation.Token).ConfigureAwait(false);
+
+        Directory.CreateDirectory(options.OutputDirectory);
+        var path = Path.Combine(
+            options.OutputDirectory,
+            $"KING_Screenshot_{DateTime.Now:yyyyMMdd_HHmmss_fff}.png");
+        PngWriter.WriteFile(path, image);
+
+        _logger.LogInformation("Screenshot saved to {Path} ({Width}x{Height}).", path, image.Width, image.Height);
+        return path;
     }
 
     /// <summary>
@@ -689,6 +747,20 @@ public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
             _audioStarted = false;
         }
 
+        if (_compositorStarted)
+        {
+            try
+            {
+                await _compositor.StopAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Webcam overlay stop failed during session cleanup.");
+            }
+
+            _compositorStarted = false;
+        }
+
         if (_encoderStarted)
         {
             try
@@ -786,6 +858,7 @@ public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
         _encoderStarted = false;
         _captureStarted = false;
         _audioStarted = false;
+        _compositorStarted = false;
     }
 
     /// <summary>
