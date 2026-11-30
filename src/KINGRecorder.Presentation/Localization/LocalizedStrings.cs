@@ -31,6 +31,12 @@ public sealed partial class LocalizedStrings : ObservableObject
         ["WindowLabel"] = "Window",
         ["AreaLabel"] = "Area (X, Y, width, height in DIPs)",
         ["RefreshSources"] = "Refresh",
+        ["SelectArea"] = "Select area on screen…",
+        ["Browse"] = "Browse…",
+        ["HideAppFromCapture"] = "Hide KING RECORDER from recordings",
+        ["SelectAreaHint"] = "Drag to select the area • Right-click or Esc to cancel",
+        ["ShowWindow"] = "Show KING RECORDER",
+        ["Exit"] = "Exit",
         ["AudioHeader"] = "Audio",
         ["SystemAudio"] = "System audio",
         ["Microphone"] = "Microphone",
@@ -98,6 +104,12 @@ public sealed partial class LocalizedStrings : ObservableObject
         ["WindowLabel"] = "النافذة",
         ["AreaLabel"] = "المنطقة (X، Y، العرض، الارتفاع)",
         ["RefreshSources"] = "تحديث",
+        ["SelectArea"] = "تحديد المنطقة على الشاشة…",
+        ["Browse"] = "استعراض…",
+        ["HideAppFromCapture"] = "إخفاء KING RECORDER من التسجيلات",
+        ["SelectAreaHint"] = "اسحب لتحديد المنطقة • زر الفأرة الأيمن أو Esc للإلغاء",
+        ["ShowWindow"] = "إظهار KING RECORDER",
+        ["Exit"] = "خروج",
         ["AudioHeader"] = "الصوت",
         ["SystemAudio"] = "صوت النظام",
         ["Microphone"] = "الميكروفون",
@@ -222,6 +234,18 @@ public sealed partial class LocalizedStrings : ObservableObject
     public string AreaLabel => Get(nameof(AreaLabel));
 
     public string RefreshSources => Get(nameof(RefreshSources));
+
+    public string SelectArea => Get(nameof(SelectArea));
+
+    public string Browse => Get(nameof(Browse));
+
+    public string HideAppFromCapture => Get(nameof(HideAppFromCapture));
+
+    public string SelectAreaHint => Get(nameof(SelectAreaHint));
+
+    public string ShowWindow => Get(nameof(ShowWindow));
+
+    public string Exit => Get(nameof(Exit));
 
     public string AudioHeader => Get(nameof(AudioHeader));
 

@@ -12,6 +12,7 @@ using KINGRecorder.Core.Enums;
 using KINGRecorder.Core.Interfaces;
 using KINGRecorder.Core.Models;
 using KINGRecorder.Presentation.Dispatching;
+using KINGRecorder.Presentation.Services;
 
 namespace KINGRecorder.Presentation.ViewModels;
 
@@ -40,6 +41,8 @@ public sealed partial class RecordingSetupViewModel : ObservableObject, IDisposa
     private readonly IWebcamService _webcam;
     private readonly MainViewModel _main;
     private readonly IUiDispatcher _dispatcher;
+    private readonly IAreaSelector _areaSelector;
+    private readonly IFolderPicker _folderPicker;
     private readonly ILogger<RecordingSetupViewModel> _logger;
     private readonly SemaphoreSlim _saveGate = new(1, 1);
 
@@ -70,6 +73,7 @@ public sealed partial class RecordingSetupViewModel : ObservableObject, IDisposa
     [ObservableProperty] private bool _captureCursor;
     [ObservableProperty] private bool _useGpuEncoding;
     [ObservableProperty] private bool _highlightClicks;
+    [ObservableProperty] private bool _hideAppFromCapture;
     [ObservableProperty] private int _countdownIndex;
     [ObservableProperty] private string _outputDirectory = string.Empty;
 
@@ -91,6 +95,8 @@ public sealed partial class RecordingSetupViewModel : ObservableObject, IDisposa
         IWebcamService webcam,
         MainViewModel main,
         IUiDispatcher dispatcher,
+        IAreaSelector areaSelector,
+        IFolderPicker folderPicker,
         ILogger<RecordingSetupViewModel> logger)
     {
         _screenCapture = screenCapture ?? throw new ArgumentNullException(nameof(screenCapture));
@@ -98,6 +104,8 @@ public sealed partial class RecordingSetupViewModel : ObservableObject, IDisposa
         _webcam = webcam ?? throw new ArgumentNullException(nameof(webcam));
         _main = main ?? throw new ArgumentNullException(nameof(main));
         _dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
+        _areaSelector = areaSelector ?? throw new ArgumentNullException(nameof(areaSelector));
+        _folderPicker = folderPicker ?? throw new ArgumentNullException(nameof(folderPicker));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
 
         _audioCapture.LevelsUpdated += OnLevelsUpdated;
@@ -148,6 +156,67 @@ public sealed partial class RecordingSetupViewModel : ObservableObject, IDisposa
         finally
         {
             _loading = false;
+        }
+    }
+
+    /// <summary>Lets the user drag the custom area on the selected display, then switches to custom-area mode.</summary>
+    [RelayCommand]
+    private async Task SelectAreaAsync()
+    {
+        ErrorMessage = null;
+        var display = DisplayIndex >= 0 && DisplayIndex < _displays.Count ? _displays[DisplayIndex] : null;
+        try
+        {
+            var region = await _areaSelector.SelectAsync(display).ConfigureAwait(true);
+            if (region is null)
+            {
+                return;
+            }
+
+            _loading = true;
+            try
+            {
+                AreaX = region.X;
+                AreaY = region.Y;
+                AreaWidth = region.Width;
+                AreaHeight = region.Height;
+            }
+            finally
+            {
+                _loading = false;
+            }
+
+            if (ModeIndex == 2)
+            {
+                await ApplyAsync().ConfigureAwait(true);
+            }
+            else
+            {
+                ModeIndex = 2;
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Selecting the capture area failed.");
+            ErrorMessage = ex.Message;
+        }
+    }
+
+    [RelayCommand]
+    private async Task BrowseOutputFolderAsync()
+    {
+        ErrorMessage = null;
+        try
+        {
+            if (await _folderPicker.PickFolderAsync().ConfigureAwait(true) is { } folder)
+            {
+                OutputDirectory = folder;
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Choosing the output folder failed.");
+            ErrorMessage = ex.Message;
         }
     }
 
@@ -205,6 +274,7 @@ public sealed partial class RecordingSetupViewModel : ObservableObject, IDisposa
             CaptureCursor = options.CaptureCursor;
             UseGpuEncoding = options.UseGpuEncoding;
             HighlightClicks = options.HighlightClicks;
+            HideAppFromCapture = options.HideAppFromCapture;
             CountdownIndex = Math.Max(0, CountdownChoices.ToList().IndexOf(options.CountdownSeconds));
             OutputDirectory = options.OutputDirectory;
 
@@ -272,6 +342,7 @@ public sealed partial class RecordingSetupViewModel : ObservableObject, IDisposa
             CaptureCursor = CaptureCursor,
             UseGpuEncoding = UseGpuEncoding,
             HighlightClicks = HighlightClicks,
+            HideAppFromCapture = HideAppFromCapture,
             CountdownSeconds = CountdownChoices[Math.Clamp(CountdownIndex, 0, CountdownChoices.Count - 1)],
             OutputDirectory = string.IsNullOrWhiteSpace(OutputDirectory) ? current.OutputDirectory : OutputDirectory.Trim(),
             WebcamSettings = webcam,

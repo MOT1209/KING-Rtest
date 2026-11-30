@@ -142,6 +142,10 @@ public static class Program
 
         // Presentation
         services.AddSingleton<KINGRecorder.Presentation.Services.IFileLauncher, ShellFileLauncher>();
+        services.AddSingleton<WindowHost>();
+        services.AddSingleton<AreaSelector>();
+        services.AddSingleton<KINGRecorder.Presentation.Services.IAreaSelector>(static provider => provider.GetRequiredService<AreaSelector>());
+        services.AddSingleton<KINGRecorder.Presentation.Services.IFolderPicker, FolderPickerService>();
         services.AddTransient<MainViewModel>();
     }
 }
