@@ -59,7 +59,11 @@ public sealed partial class LocalizedStrings : ObservableObject
         ["Cancel"] = "Cancel",
         ["Screenshot"] = "Screenshot",
         ["LevelsLabel"] = "Levels",
-        ["HotkeysHint"] = "Ctrl+Shift+R start/stop • Ctrl+Shift+P pause • Ctrl+Shift+S screenshot",
+        ["HotkeysHintFormat"] = "{0} start/stop • {1} pause • {2} screenshot",
+        ["HotkeysHeader"] = "Shortcuts",
+        ["HotkeyRecord"] = "Start / stop",
+        ["HotkeyPause"] = "Pause / resume",
+        ["HotkeyScreenshot"] = "Screenshot",
         ["Open"] = "Open",
         ["ShowInFolder"] = "Show in folder",
         ["Delete"] = "Delete",
@@ -137,7 +141,11 @@ public sealed partial class LocalizedStrings : ObservableObject
         ["Cancel"] = "إلغاء",
         ["Screenshot"] = "لقطة شاشة",
         ["LevelsLabel"] = "مستوى الصوت",
-        ["HotkeysHint"] = "Ctrl+Shift+R بدء/إيقاف • Ctrl+Shift+P إيقاف مؤقت • Ctrl+Shift+S لقطة",
+        ["HotkeysHintFormat"] = "{0} بدء/إيقاف • {1} إيقاف مؤقت • {2} لقطة",
+        ["HotkeysHeader"] = "الاختصارات",
+        ["HotkeyRecord"] = "بدء / إيقاف",
+        ["HotkeyPause"] = "إيقاف مؤقت / استئناف",
+        ["HotkeyScreenshot"] = "لقطة شاشة",
         ["Open"] = "فتح",
         ["ShowInFolder"] = "عرض في المجلد",
         ["Delete"] = "حذف",
@@ -301,7 +309,15 @@ public sealed partial class LocalizedStrings : ObservableObject
 
     public string LevelsLabel => Get(nameof(LevelsLabel));
 
-    public string HotkeysHint => Get(nameof(HotkeysHint));
+    public string HotkeysHintFormat => Get(nameof(HotkeysHintFormat));
+
+    public string HotkeysHeader => Get(nameof(HotkeysHeader));
+
+    public string HotkeyRecord => Get(nameof(HotkeyRecord));
+
+    public string HotkeyPause => Get(nameof(HotkeyPause));
+
+    public string HotkeyScreenshot => Get(nameof(HotkeyScreenshot));
 
     public string Open => Get(nameof(Open));
 

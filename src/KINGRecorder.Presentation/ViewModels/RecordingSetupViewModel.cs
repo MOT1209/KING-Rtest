@@ -9,6 +9,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Logging;
 using KINGRecorder.Core.Enums;
+using KINGRecorder.Core.Input;
 using KINGRecorder.Core.Interfaces;
 using KINGRecorder.Core.Models;
 using KINGRecorder.Presentation.Dispatching;
@@ -34,6 +35,8 @@ public sealed partial class RecordingSetupViewModel : ObservableObject, IDisposa
         nameof(IsCustomAreaMode),
         nameof(IsDisplayMode),
         nameof(ErrorMessage),
+        nameof(HotkeysHint),
+        nameof(HotkeyError),
     };
 
     private readonly IScreenCaptureService _screenCapture;
@@ -74,6 +77,10 @@ public sealed partial class RecordingSetupViewModel : ObservableObject, IDisposa
     [ObservableProperty] private bool _useGpuEncoding;
     [ObservableProperty] private bool _highlightClicks;
     [ObservableProperty] private bool _hideAppFromCapture;
+    [ObservableProperty] private string _hotkeyRecord = string.Empty;
+    [ObservableProperty] private string _hotkeyPause = string.Empty;
+    [ObservableProperty] private string _hotkeyScreenshot = string.Empty;
+    [ObservableProperty] private string? _hotkeyError;
     [ObservableProperty] private int _countdownIndex;
     [ObservableProperty] private string _outputDirectory = string.Empty;
 
@@ -275,6 +282,9 @@ public sealed partial class RecordingSetupViewModel : ObservableObject, IDisposa
             UseGpuEncoding = options.UseGpuEncoding;
             HighlightClicks = options.HighlightClicks;
             HideAppFromCapture = options.HideAppFromCapture;
+            HotkeyRecord = options.HotkeyRecord;
+            HotkeyPause = options.HotkeyPause;
+            HotkeyScreenshot = options.HotkeyScreenshot;
             CountdownIndex = Math.Max(0, CountdownChoices.ToList().IndexOf(options.CountdownSeconds));
             OutputDirectory = options.OutputDirectory;
 
@@ -343,11 +353,35 @@ public sealed partial class RecordingSetupViewModel : ObservableObject, IDisposa
             UseGpuEncoding = UseGpuEncoding,
             HighlightClicks = HighlightClicks,
             HideAppFromCapture = HideAppFromCapture,
+            HotkeyRecord = ValidHotkey(HotkeyRecord, current.HotkeyRecord),
+            HotkeyPause = ValidHotkey(HotkeyPause, current.HotkeyPause),
+            HotkeyScreenshot = ValidHotkey(HotkeyScreenshot, current.HotkeyScreenshot),
             CountdownSeconds = CountdownChoices[Math.Clamp(CountdownIndex, 0, CountdownChoices.Count - 1)],
             OutputDirectory = string.IsNullOrWhiteSpace(OutputDirectory) ? current.OutputDirectory : OutputDirectory.Trim(),
             WebcamSettings = webcam,
             Language = LanguageIndex == 1 ? "ar" : "en",
         };
+    }
+
+    /// <summary>"Ctrl+Shift+R start/stop • …" for the current shortcuts, in the UI language.</summary>
+    public string HotkeysHint =>
+        string.Format(
+            System.Globalization.CultureInfo.CurrentCulture,
+            _main.Strings.HotkeysHintFormat,
+            _main.CurrentOptions.HotkeyRecord,
+            _main.CurrentOptions.HotkeyPause,
+            _main.CurrentOptions.HotkeyScreenshot);
+
+    /// <summary>Normalizes a typed shortcut, keeps <paramref name="fallback"/> while the text is invalid.</summary>
+    private string ValidHotkey(string text, string fallback)
+    {
+        if (HotkeyGesture.TryParse(text, out var gesture, out var error))
+        {
+            return gesture.ToString();
+        }
+
+        HotkeyError = $"{text}: {error}";
+        return fallback;
     }
 
     protected override void OnPropertyChanged(PropertyChangedEventArgs e)
@@ -380,6 +414,7 @@ public sealed partial class RecordingSetupViewModel : ObservableObject, IDisposa
         RecordingOptions options;
         try
         {
+            HotkeyError = null;
             options = BuildOptions();
         }
         catch (Exception ex)
@@ -392,6 +427,7 @@ public sealed partial class RecordingSetupViewModel : ObservableObject, IDisposa
         try
         {
             await _main.SaveOptionsAsync(options).ConfigureAwait(true);
+            OnPropertyChanged(nameof(HotkeysHint));
         }
         finally
         {

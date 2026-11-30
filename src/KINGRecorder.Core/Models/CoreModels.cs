@@ -86,6 +86,15 @@ public record RecordingOptions(
     /// <summary>Draws a fading ring at each mouse click in the recording.</summary>
     public bool HighlightClicks { get; init; }
 
+    /// <summary>Global hotkey that starts or stops a recording.</summary>
+    public string HotkeyRecord { get; init; } = "Ctrl+Shift+R";
+
+    /// <summary>Global hotkey that pauses or resumes a recording.</summary>
+    public string HotkeyPause { get; init; } = "Ctrl+Shift+P";
+
+    /// <summary>Global hotkey that takes a screenshot.</summary>
+    public string HotkeyScreenshot { get; init; } = "Ctrl+Shift+S";
+
     /// <summary>User-interface language code ("en" or "ar").</summary>
     public string Language { get; init; } = "en";
 }

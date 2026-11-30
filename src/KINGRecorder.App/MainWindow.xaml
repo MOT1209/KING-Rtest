@@ -116,6 +116,12 @@
                             </ComboBox>
                             <Slider Header="{x:Bind ViewModel.Strings.WebcamSize, Mode=OneWay}" Minimum="10" Maximum="50" Value="{x:Bind Setup.WebcamSize, Mode=TwoWay}" IsEnabled="{x:Bind Setup.WebcamEnabled, Mode=OneWay}"/>
 
+                            <TextBlock Text="{x:Bind ViewModel.Strings.HotkeysHeader, Mode=OneWay}" Style="{StaticResource SubtitleTextBlockStyle}" Foreground="{StaticResource KingGold}" Margin="0,8,0,0"/>
+                            <TextBox Header="{x:Bind ViewModel.Strings.HotkeyRecord, Mode=OneWay}" Text="{x:Bind Setup.HotkeyRecord, Mode=TwoWay}"/>
+                            <TextBox Header="{x:Bind ViewModel.Strings.HotkeyPause, Mode=OneWay}" Text="{x:Bind Setup.HotkeyPause, Mode=TwoWay}"/>
+                            <TextBox Header="{x:Bind ViewModel.Strings.HotkeyScreenshot, Mode=OneWay}" Text="{x:Bind Setup.HotkeyScreenshot, Mode=TwoWay}"/>
+                            <TextBlock Text="{x:Bind Setup.HotkeyError, Mode=OneWay}" Foreground="{StaticResource KingRecordingRed}" FontSize="12" TextWrapping="Wrap"/>
+
                             <ComboBox HorizontalAlignment="Stretch" Header="{x:Bind ViewModel.Strings.LanguageLabel, Mode=OneWay}" SelectedIndex="{x:Bind Setup.LanguageIndex, Mode=TwoWay}" Margin="0,8,0,0">
                                 <ComboBoxItem Content="English"/>
                                 <ComboBoxItem Content="العربية"/>
@@ -162,7 +168,7 @@
 
                         <TextBlock Text="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}" Foreground="{StaticResource KingRecordingRed}" FontSize="12" HorizontalAlignment="Center" TextWrapping="Wrap"/>
                         <TextBlock Text="{x:Bind ViewModel.LastSavedPath, Mode=OneWay}" Foreground="#9CA3AF" FontSize="12" HorizontalAlignment="Center" TextWrapping="Wrap"/>
-                        <TextBlock Text="{x:Bind ViewModel.Strings.HotkeysHint, Mode=OneWay}" Foreground="#6B7280" FontSize="11" HorizontalAlignment="Center" TextWrapping="Wrap"/>
+                        <TextBlock Text="{x:Bind Setup.HotkeysHint, Mode=OneWay}" Foreground="#6B7280" FontSize="11" HorizontalAlignment="Center" TextWrapping="Wrap"/>
                     </StackPanel>
                 </Grid>
             </PivotItem>

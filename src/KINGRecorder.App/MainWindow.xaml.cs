@@ -46,9 +46,7 @@ public sealed partial class MainWindow : Window
 
         // System-wide hotkeys: they work while the recorded application has focus.
         _hotkeys = new GlobalHotkeys(_hwnd, logger);
-        _hotkeys.RegisterCtrlShift('R', () => ViewModel.ToggleRecordingCommand.Execute(null));
-        _hotkeys.RegisterCtrlShift('P', () => ViewModel.TogglePauseCommand.Execute(null));
-        _hotkeys.RegisterCtrlShift('S', () => ViewModel.CaptureScreenshotCommand.Execute(null));
+        RegisterHotkeys();
 
         _tray = new TrayIcon(_hwnd, "KING RECORDER", logger) { LeftClick = ShowMainWindow };
         UpdateTrayMenu();
@@ -108,6 +106,7 @@ public sealed partial class MainWindow : Window
                 break;
             case nameof(MainViewModel.CurrentOptions):
                 ApplyCaptureExclusion();
+                RegisterHotkeys();
                 break;
         }
     }
@@ -146,6 +145,37 @@ public sealed partial class MainWindow : Window
         }
 
         Activate();
+    }
+
+    private string? _registeredHotkeys;
+
+    /// <summary>(Re)registers the configured shortcuts when they changed.</summary>
+    private void RegisterHotkeys()
+    {
+        var options = ViewModel.CurrentOptions;
+        var key = $"{options.HotkeyRecord}|{options.HotkeyPause}|{options.HotkeyScreenshot}";
+        if (key == _registeredHotkeys)
+        {
+            return;
+        }
+
+        _registeredHotkeys = key;
+        _hotkeys.UnregisterAll();
+        Register(options.HotkeyRecord, () => ViewModel.ToggleRecordingCommand.Execute(null));
+        Register(options.HotkeyPause, () => ViewModel.TogglePauseCommand.Execute(null));
+        Register(options.HotkeyScreenshot, () => ViewModel.CaptureScreenshotCommand.Execute(null));
+
+        void Register(string text, Action action)
+        {
+            if (KINGRecorder.Core.Input.HotkeyGesture.TryParse(text, out var gesture, out var error))
+            {
+                _hotkeys.Register(gesture, action);
+            }
+            else
+            {
+                _logger.LogWarning("Ignoring the shortcut '{Text}': {Error}", text, error);
+            }
+        }
     }
 
     private void ApplyCaptureExclusion()
