@@ -91,6 +91,14 @@ public sealed partial class LibraryViewModel : ObservableObject
         }
     }
 
+    /// <summary>Opens the folder with the daily log files (to send them when reporting a problem).</summary>
+    [RelayCommand]
+    private void OpenLogsFolder() =>
+        Run(() => _launcher.OpenFolder(KINGRecorder.Infrastructure.Logging.FileLoggerProvider.DefaultDirectory));
+
+    [RelayCommand]
+    private void OpenOutputFolder() => Run(() => _launcher.OpenFolder(_main.CurrentOptions.OutputDirectory));
+
     [RelayCommand]
     private void Delete()
     {

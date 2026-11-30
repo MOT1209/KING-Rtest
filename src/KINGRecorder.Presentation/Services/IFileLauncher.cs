@@ -6,4 +6,6 @@ public interface IFileLauncher
     void Open(string path);
 
     void ShowInFolder(string path);
+
+    void OpenFolder(string directory);
 }

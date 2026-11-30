@@ -168,6 +168,8 @@
                         <Button Content="{x:Bind ViewModel.Strings.ShowInFolder, Mode=OneWay}" Command="{x:Bind Library.ShowInFolderCommand}"/>
                         <Button Content="{x:Bind ViewModel.Strings.Delete, Mode=OneWay}" Command="{x:Bind Library.DeleteCommand}"/>
                         <Button Content="{x:Bind ViewModel.Strings.Refresh, Mode=OneWay}" Command="{x:Bind Library.RefreshCommand}"/>
+                        <Button Content="{x:Bind ViewModel.Strings.OpenOutputFolder, Mode=OneWay}" Command="{x:Bind Library.OpenOutputFolderCommand}"/>
+                        <Button Content="{x:Bind ViewModel.Strings.OpenLogs, Mode=OneWay}" Command="{x:Bind Library.OpenLogsFolderCommand}"/>
                     </StackPanel>
                     <ListView Grid.Row="1" ItemsSource="{x:Bind Library.Items}" SelectedIndex="{x:Bind Library.SelectedIndex, Mode=TwoWay}">
                         <ListView.ItemTemplate>

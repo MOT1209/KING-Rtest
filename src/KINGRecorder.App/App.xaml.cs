@@ -13,6 +13,13 @@ public partial class App : Application
     public App()
     {
         this.InitializeComponent();
+
+        // XAML exceptions are logged; the app keeps running when the failure was in an event handler.
+        UnhandledException += (_, e) =>
+        {
+            Program.Services.GetService<ILogger<App>>()?.LogError(e.Exception, "Unhandled UI exception: {Message}", e.Message);
+            e.Handled = true;
+        };
     }
 
     protected override async void OnLaunched(LaunchActivatedEventArgs args)

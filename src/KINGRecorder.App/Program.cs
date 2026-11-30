@@ -33,6 +33,8 @@ public static class Program
             ValidateScopes = true
         });
 
+        RegisterCrashLogging(Services);
+
         try
         {
             Application.Start((p) =>
@@ -54,6 +56,27 @@ public static class Program
             // instances that RecordingEngine collaborates with. Release them exactly once on exit.
             (Services as IDisposable)?.Dispose();
         }
+    }
+
+    /// <summary>Writes unhandled exceptions to the log before the process goes down.</summary>
+    private static void RegisterCrashLogging(IServiceProvider services)
+    {
+        var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger("KINGRecorder.App.Crash");
+
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+            logger.LogCritical(e.ExceptionObject as Exception, "Unhandled exception (terminating: {Terminating}).", e.IsTerminating);
+
+        System.Threading.Tasks.TaskScheduler.UnobservedTaskException += (_, e) =>
+        {
+            logger.LogError(e.Exception, "Unobserved task exception.");
+            e.SetObserved();
+        };
+
+        logger.LogInformation(
+            "KING RECORDER starting. Version={Version}, OS={OS}, Runtime={Runtime}",
+            typeof(Program).Assembly.GetName().Version,
+            Environment.OSVersion,
+            Environment.Version);
     }
 
     private static void ShutDownRecordingEngine(IServiceProvider services)
@@ -83,6 +106,11 @@ public static class Program
         {
             builder.AddConsole();
             builder.SetMinimumLevel(LogLevel.Debug);
+
+            // A WinExe has no console: the daily log files are what users can send when something goes wrong.
+            builder.AddProvider(new KINGRecorder.Infrastructure.Logging.FileLoggerProvider(
+                KINGRecorder.Infrastructure.Logging.FileLoggerProvider.DefaultDirectory,
+                LogLevel.Debug));
         });
 
         // Layer registrations live next to their implementations so they can be verified by unit tests.

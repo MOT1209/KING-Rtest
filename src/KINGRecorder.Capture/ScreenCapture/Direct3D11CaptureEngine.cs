@@ -269,6 +269,14 @@ public sealed class Direct3D11CaptureEngine : IScreenCaptureService, IAsyncDispo
                         return !ct.IsCancellationRequested;
                     }
 
+                    // GetWindowRect includes the invisible resize borders of Windows 10/11; the DWM extended frame
+                    // bounds are what is visible and what Windows.Graphics.Capture records.
+                    if (DwmGetWindowAttribute(hWnd, DWMWA_EXTENDED_FRAME_BOUNDS, out RECT visible, Marshal.SizeOf<RECT>()) == 0
+                        && visible.Right > visible.Left && visible.Bottom > visible.Top)
+                    {
+                        rect = visible;
+                    }
+
                     int width = rect.Right - rect.Left;
                     int height = rect.Bottom - rect.Top;
 
@@ -824,6 +832,7 @@ public sealed class Direct3D11CaptureEngine : IScreenCaptureService, IAsyncDispo
 
     private const uint MONITORINFOF_PRIMARY = 0x00000001;
     private const uint DWMWA_CLOAKED = 14;
+    private const uint DWMWA_EXTENDED_FRAME_BOUNDS = 9;
     private const uint DM_DISPLAYFREQUENCY = 0x00400000;
     private const int ENUM_CURRENT_SETTINGS = -1;
     private const int MDT_EFFECTIVE_DPI = 0;
@@ -877,6 +886,9 @@ public sealed class Direct3D11CaptureEngine : IScreenCaptureService, IAsyncDispo
 
     [DllImport("dwmapi.dll", SetLastError = true)]
     private static extern int DwmGetWindowAttribute(IntPtr hwnd, uint dwAttribute, [MarshalAs(UnmanagedType.Bool)] out bool pvAttribute, int cbAttribute);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(IntPtr hwnd, uint dwAttribute, out RECT pvAttribute, int cbAttribute);
 
     [StructLayout(LayoutKind.Sequential)]
     public struct RECT

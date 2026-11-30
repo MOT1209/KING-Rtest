@@ -58,6 +58,8 @@ public sealed partial class LocalizedStrings : ObservableObject
         ["ShowInFolder"] = "Show in folder",
         ["Delete"] = "Delete",
         ["Refresh"] = "Refresh",
+        ["OpenLogs"] = "Open logs folder",
+        ["OpenOutputFolder"] = "Open recordings folder",
         ["EmptyLibrary"] = "No recordings yet. Record something and it will appear here.",
         ["LanguageLabel"] = "Language",
         ["StatusIdle"] = "Ready",
@@ -123,6 +125,8 @@ public sealed partial class LocalizedStrings : ObservableObject
         ["ShowInFolder"] = "عرض في المجلد",
         ["Delete"] = "حذف",
         ["Refresh"] = "تحديث",
+        ["OpenLogs"] = "فتح مجلد السجلات",
+        ["OpenOutputFolder"] = "فتح مجلد التسجيلات",
         ["EmptyLibrary"] = "لا توجد تسجيلات بعد. سجّل شيئاً وسيظهر هنا.",
         ["LanguageLabel"] = "اللغة",
         ["StatusIdle"] = "جاهز",
@@ -272,6 +276,10 @@ public sealed partial class LocalizedStrings : ObservableObject
     public string Delete => Get(nameof(Delete));
 
     public string Refresh => Get(nameof(Refresh));
+
+    public string OpenLogs => Get(nameof(OpenLogs));
+
+    public string OpenOutputFolder => Get(nameof(OpenOutputFolder));
 
     public string EmptyLibrary => Get(nameof(EmptyLibrary));
 

@@ -17,6 +17,12 @@ public sealed class ShellFileLauncher : IFileLauncher
         using var _ = Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
     }
 
+    public void OpenFolder(string directory)
+    {
+        Directory.CreateDirectory(directory);
+        using var _ = Process.Start(new ProcessStartInfo("explorer.exe", $"\"{directory}\"") { UseShellExecute = true });
+    }
+
     public void ShowInFolder(string path)
     {
         using var _ = Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
