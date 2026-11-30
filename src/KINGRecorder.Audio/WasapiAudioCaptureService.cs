@@ -243,7 +243,7 @@ public sealed class WasapiAudioCaptureService : IAudioCaptureService
     private SourcePipeline CreatePipeline(WaveFormat waveFormat, float gain)
     {
         var format = Describe(waveFormat);
-        var resampler = new StereoLinearResampler(format.SampleRate, AudioDataEventArgs.SampleRate);
+        var resampler = new StereoSincResampler(format.SampleRate, AudioDataEventArgs.SampleRate);
         int index;
         lock (_sync)
         {
@@ -466,7 +466,7 @@ public sealed class WasapiAudioCaptureService : IAudioCaptureService
         }
     }
 
-    private sealed record SourcePipeline(int MixerIndex, SourceAudioFormat Format, StereoLinearResampler Resampler)
+    private sealed record SourcePipeline(int MixerIndex, SourceAudioFormat Format, StereoSincResampler Resampler)
     {
         private int _peakBits;
 
