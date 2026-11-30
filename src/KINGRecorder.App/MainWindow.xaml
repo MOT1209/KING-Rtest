@@ -79,6 +79,7 @@
                                 <ComboBoxItem Content="{x:Bind ViewModel.Strings.QualityHigh, Mode=OneWay}"/>
                             </ComboBox>
                             <ToggleSwitch Header="{x:Bind ViewModel.Strings.CaptureCursor, Mode=OneWay}" IsOn="{x:Bind Setup.CaptureCursor, Mode=TwoWay}"/>
+                            <ToggleSwitch Header="{x:Bind ViewModel.Strings.HighlightClicks, Mode=OneWay}" IsOn="{x:Bind Setup.HighlightClicks, Mode=TwoWay}"/>
                             <ToggleSwitch Header="{x:Bind ViewModel.Strings.GpuEncoding, Mode=OneWay}" IsOn="{x:Bind Setup.UseGpuEncoding, Mode=TwoWay}"/>
                             <ComboBox HorizontalAlignment="Stretch" Header="{x:Bind ViewModel.Strings.CountdownLabel, Mode=OneWay}" SelectedIndex="{x:Bind Setup.CountdownIndex, Mode=TwoWay}">
                                 <ComboBoxItem Content="0 s"/>

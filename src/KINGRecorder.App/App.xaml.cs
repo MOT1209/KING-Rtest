@@ -25,10 +25,15 @@ public partial class App : Application
         var library = ActivatorUtilities.CreateInstance<LibraryViewModel>(services, viewModel);
         var window = new MainWindow(viewModel, setup, library, services.GetRequiredService<ILogger<MainWindow>>());
 
+        // The low-level mouse hook needs the UI thread's message loop.
+        var mouseHook = services.GetRequiredService<Services.LowLevelMouseHook>();
+        mouseHook.Install();
+
         // Unsubscribe the ViewModels from engine and audio events when the window closes so they cannot keep
         // the singleton services alive after shutdown.
         window.Closed += (_, _) =>
         {
+            mouseHook.Dispose();
             setup.Dispose();
             viewModel.Dispose();
         };

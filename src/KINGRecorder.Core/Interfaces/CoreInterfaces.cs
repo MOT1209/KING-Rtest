@@ -80,15 +80,23 @@ public interface IVideoCompositor : IDisposable
     bool IsActive { get; }
 
     /// <summary>
-    /// Prepares the overlays for a recording of <paramref name="frameWidth"/> x <paramref name="frameHeight"/>. A camera
-    /// that cannot be opened disables the overlay (logged) instead of failing the recording.
+    /// Prepares the overlays (webcam, click highlights) of <paramref name="options"/> for a recording of
+    /// <paramref name="frameWidth"/> x <paramref name="frameHeight"/>. A camera that cannot be opened disables the
+    /// webcam overlay (logged) instead of failing the recording.
     /// </summary>
-    Task StartAsync(WebcamOverlaySettings settings, int frameWidth, int frameHeight, CancellationToken ct = default);
+    Task StartAsync(RecordingOptions options, int frameWidth, int frameHeight, CancellationToken ct = default);
 
     /// <summary>Draws the overlays into a BGRA frame in place. Called by the encoder for every frame.</summary>
     void ComposeInto(Span<byte> bgraFrame, int width, int height, int stride);
 
     Task StopAsync(CancellationToken ct = default);
+}
+
+/// <summary>Recent mouse clicks anywhere on the desktop, for click highlighting.</summary>
+public interface IMouseClickSource
+{
+    /// <summary>Clicks that happened at or after <paramref name="since"/> (<see cref="KINGRecorder.Core.Timing.SystemClock"/> time).</summary>
+    IReadOnlyList<MouseClick> ClicksSince(TimeSpan since);
 }
 
 public interface IEncoderService : IDisposable

@@ -283,8 +283,8 @@ public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
                     EstimateBitrate(frameSize.Width, frameSize.Height, fps, options.Quality),
                     includeAudio)
                 {
-                    // Overlays are drawn on the CPU copy, so the zero-copy GPU path is only used without the webcam.
-                    UseGpuSurfaces = options.UseGpuEncoding && !options.WebcamSettings.IsEnabled,
+                    // Overlays are drawn on the CPU copy, so the zero-copy GPU path is only used without overlays.
+                    UseGpuSurfaces = options.UseGpuEncoding && !options.WebcamSettings.IsEnabled && !options.HighlightClicks,
                 };
                 await _encoder.InitializeAsync(encoderSettings, linkedCancellation.Token).ConfigureAwait(false);
                 _encoderStarted = true;
@@ -292,7 +292,7 @@ public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
 
                 // The webcam overlay disables itself (logged) when the camera cannot be opened.
                 _compositorStarted = true;
-                await _compositor.StartAsync(options.WebcamSettings, frameSize.Width, frameSize.Height, linkedCancellation.Token).ConfigureAwait(false);
+                await _compositor.StartAsync(options, frameSize.Width, frameSize.Height, linkedCancellation.Token).ConfigureAwait(false);
 
                 // Subscribe before starting so the first frame (often the only one of a static screen) is kept.
                 _screenCapture.FrameArrived += OnCaptureFrameArrived;

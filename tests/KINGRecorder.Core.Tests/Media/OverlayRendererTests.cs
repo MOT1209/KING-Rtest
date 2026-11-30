@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Drawing;
 using KINGRecorder.Core.Enums;
 using KINGRecorder.Core.Media;
@@ -78,4 +79,39 @@ public class OverlayRendererTests
 
     private static byte[] Pixel(byte[] frame, int width, int x, int y) =>
         frame.AsSpan(((y * width) + x) * 4, 3).ToArray();
+}
+
+public class OverlayRingTests
+{
+    [Fact]
+    public void DrawRing_BlendsOnlyTheRingBand()
+    {
+        var frame = new byte[50 * 50 * 4];
+
+        OverlayRenderer.DrawRing(frame, 50, 50, 200, new Point(25, 25), radius: 10, thickness: 2, opacity: 1.0, color: (200, 100, 50));
+
+        Assert.Equal(200, frame[((25 * 50) + 35) * 4]);       // on the ring (radius 10 to the right)
+        Assert.Equal(0, frame[((25 * 50) + 25) * 4]);         // centre
+        Assert.Equal(0, frame[((25 * 50) + 45) * 4]);         // outside
+    }
+
+    [Fact]
+    public void DrawRing_HalfOpacity_BlendsWithTheFrame()
+    {
+        var frame = Enumerable.Repeat((byte)100, 50 * 50 * 4).ToArray();
+
+        OverlayRenderer.DrawRing(frame, 50, 50, 200, new Point(25, 25), 10, 2, 0.5, (200, 200, 200));
+
+        Assert.Equal(150, frame[((25 * 50) + 35) * 4]);
+    }
+
+    [Fact]
+    public void DrawRing_NearTheEdge_IsClipped()
+    {
+        var frame = new byte[20 * 20 * 4];
+
+        OverlayRenderer.DrawRing(frame, 20, 20, 80, new Point(0, 0), 10, 4, 1.0, (255, 255, 255));
+
+        Assert.Equal(255, frame[((0 * 20) + 10) * 4]);
+    }
 }

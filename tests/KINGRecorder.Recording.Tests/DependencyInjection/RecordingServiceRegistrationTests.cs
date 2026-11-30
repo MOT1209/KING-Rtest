@@ -34,7 +34,7 @@ public class RecordingServiceRegistrationTests
     {
         using var provider = BuildProvider();
 
-        Assert.IsType<WebcamOverlayCompositor>(provider.GetRequiredService<IVideoCompositor>());
+        Assert.IsType<OverlayCompositor>(provider.GetRequiredService<IVideoCompositor>());
         Assert.IsType<UnavailableWebcamService>(provider.GetRequiredService<IWebcamService>());
         Assert.IsType<MediaFoundationEncoderService>(provider.GetRequiredService<IEncoderService>());
     }

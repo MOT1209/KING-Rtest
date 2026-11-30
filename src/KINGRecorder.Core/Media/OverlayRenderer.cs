@@ -114,6 +114,54 @@ public static class OverlayRenderer
     }
 
     /// <summary>
+    /// Blends a ring centred on <paramref name="center"/> into the frame: <paramref name="radius"/> is the ring's centre
+    /// line, <paramref name="thickness"/> its width and <paramref name="opacity"/> (0..1) how strongly it covers the frame.
+    /// </summary>
+    public static void DrawRing(
+        Span<byte> frame,
+        int frameWidth,
+        int frameHeight,
+        int stride,
+        Point center,
+        double radius,
+        double thickness,
+        double opacity,
+        (byte B, byte G, byte R) color)
+    {
+        if (opacity <= 0 || radius <= 0 || thickness <= 0)
+        {
+            return;
+        }
+
+        var alpha = Math.Clamp(opacity, 0, 1);
+        var outer = radius + (thickness / 2);
+        var inner = Math.Max(0, radius - (thickness / 2));
+        var left = Math.Max(0, (int)Math.Floor(center.X - outer));
+        var right = Math.Min(frameWidth - 1, (int)Math.Ceiling(center.X + outer));
+        var top = Math.Max(0, (int)Math.Floor(center.Y - outer));
+        var bottom = Math.Min(frameHeight - 1, (int)Math.Ceiling(center.Y + outer));
+
+        for (var y = top; y <= bottom; y++)
+        {
+            for (var x = left; x <= right; x++)
+            {
+                var dx = x + 0.5 - center.X;
+                var dy = y + 0.5 - center.Y;
+                var distance = Math.Sqrt((dx * dx) + (dy * dy));
+                if (distance < inner || distance > outer)
+                {
+                    continue;
+                }
+
+                var pixel = frame.Slice((y * stride) + (x * 4), 3);
+                pixel[0] = (byte)Math.Round((pixel[0] * (1 - alpha)) + (color.B * alpha));
+                pixel[1] = (byte)Math.Round((pixel[1] * (1 - alpha)) + (color.G * alpha));
+                pixel[2] = (byte)Math.Round((pixel[2] * (1 - alpha)) + (color.R * alpha));
+            }
+        }
+    }
+
+    /// <summary>
     /// Signed distance from the point to the edge of the shape: negative outside, positive inside (in pixels).
     /// </summary>
     internal static double DistanceInside(double x, double y, int width, int height, double radius, WebcamShape shape)

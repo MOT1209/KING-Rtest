@@ -4,13 +4,13 @@
 **Target Platform:** Windows 11 (Build 22621+) / Windows 10 (Build 22621+), x64
 **Architecture:** Native Windows Desktop (WinUI 3 + Windows App SDK 1.5 + .NET 10)
 **Design Identity:** Premium KING (charcoal black, gold, recording red)
-**Engineering phase:** 4.1 — first real MP4 pipeline (capture → mix → encode), **awaiting Windows CI and a manual recording check**
+**Engineering phase:** 5 — feature complete for the MVP, **awaiting a manual recording check on Windows**
 
-> **Honest status (Phase 4.1):** screen capture (display, window, custom area), WASAPI system + microphone audio
-> and Media Foundation H.264/AAC/MP4 encoding are wired end to end on one QPC time base. The pipeline is covered
-> by unit tests for its pure parts (timestamps, frame geometry, audio conversion, resampling, mixing, engine wiring)
-> but the native path can only be proven by recording on a real Windows machine; that manual check has **not**
-> been done yet. Webcam overlay, pause/resume and screenshots are not implemented and say so instead of faking output.
+> **Honest status (Phase 5):** recording (display, window, custom area), system + microphone audio, pause/resume,
+> screenshots, webcam picture-in-picture, click highlighting, the setup screen, the library, global hotkeys and the
+> English/Arabic (RTL) UI are implemented. Everything builds and the automated tests pass on Windows CI, but those
+> tests cover the logic, not the devices: capture, WASAPI, the camera and Media Foundation are only proven by
+> recording on a real Windows machine, and that check has **not** been done yet.
 
 ---
 
@@ -18,22 +18,26 @@
 
 | Capability | Status |
 |---|---|
-| Solution & projects (12 projects, .NET 10 LTS, x64, central package management) | Verified by inspection |
-| Win32 display enumeration (monitors, refresh rate, per-monitor DPI) | Implemented, unit tested |
-| Win32 window enumeration (visible/titled/non-cloaked, process name, minimized) | Implemented, unit tested |
-| Settings persistence (atomic JSON, validated volumes, `MyVideos` default) | Implemented, unit tested |
-| Recording lifecycle state machine (validated transitions, recovery, cancellation, serialized Start/Stop) | Implemented in Phase 0.2; verified by the Core and Recording test suites in CI |
-| Dependency injection composition (per-layer registrations, provider validation, deterministic shutdown) | Implemented in Phase 0.2; layer registrations unit tested in CI |
-| Event notification isolation (a throwing subscriber cannot abort a transition or mask the recording exception) | Implemented in Phase 0.2.1; unit tested in CI |
-| UI thread dispatching (`IUiDispatcher`, WinUI adapter in `App`, none in `Core`/`Recording`) | Implemented in Phase 0.2.1; unit tested with a fake dispatcher, not against a real `DispatcherQueue` |
-| Coordinated asynchronous shutdown (`ShutdownAsync`, `IAsyncDisposable`, before container disposal) | Implemented in Phase 0.2.1; unit tested in CI |
-| Incomplete output cleanup on failed or cancelled initialization | Implemented in Phase 0.2.1; unit tested with real file assertions |
-| Pause / resume | **Not supported yet** — the encoder cannot suspend its timeline; the engine reports this explicitly |
-| Windows Graphics Capture (`GraphicsCaptureItem`, `Direct3D11CaptureFramePool`) | Implemented (Phase 4.1): chosen display via `HMONITOR`, window, custom-area crop, real `ID3D11Texture2D` per frame, resize handling, source-closed → auto stop. Geometry unit tested; native path needs a manual check |
-| Webcam capture and GPU overlay compositor | **Not implemented** (Phase 2) |
-| WASAPI system/microphone capture and mixing | Implemented (Phase 4.1): any device format → 48 kHz stereo, clock-driven mixer (continuous track even when loopback is silent). Conversion/resampling/mixing unit tested; devices need a manual check |
-| H.264/AAC/MP4 encoding (Media Foundation) | Implemented (Phase 4.1): native capture size, quality-based bitrate, hardware MFTs enabled, GPU copy + CPU read-back, serialized writes. Needs a manual check on Windows |
-| Recording dashboard, library, hotkeys, native RTL localization | **Not implemented** (Phase 5) |
+| Solution (12 projects, .NET 10, x64, central package management, Vortice.Windows 3.8 for D3D11/DXGI/MF) | CI green |
+| Display and window enumeration (refresh rate, per-monitor DPI, cloaked windows filtered) | Implemented, unit tested |
+| Recording lifecycle (state machine, cancellation, recovery, coordinated shutdown, incomplete-output cleanup) | Implemented, unit tested |
+| Screen capture (Windows.Graphics.Capture): chosen display via `HMONITOR`, window, custom area, cursor on/off, resize, source-closed → auto stop | Implemented; geometry unit tested; **needs a manual check** |
+| Audio: WASAPI loopback + microphone, any device format → 48 kHz stereo (windowed-sinc resampler), clock-driven mixer, live levels, volume changes while recording | Implemented; DSP unit tested; **needs a manual check** |
+| Encoding: Media Foundation H.264 + AAC → MP4 at native size, quality-based bitrate, hardware MFTs; experimental zero-copy GPU mode with CPU fallback | Implemented; **needs a manual check** |
+| Pause / resume (paused interval removed from the file timeline) | Implemented, unit tested |
+| Screenshots (PNG, works during a recording) | Implemented; PNG writer unit tested |
+| Webcam picture-in-picture (camera choice, corner, circle/rounded, size, border) | Implemented; drawing unit tested; **needs a manual check** |
+| Mouse click highlighting (fading rings, left/right colours) | Implemented; drawing unit tested; **needs a manual check** |
+| Setup screen, recordings library (open / show in folder / delete), countdown, global hotkeys | Implemented; view models and library unit tested |
+| English / Arabic UI with right-to-left layout | Implemented; translations unit tested |
+
+### Hotkeys
+
+| Keys | Action |
+|---|---|
+| Ctrl+Shift+R | Start / stop recording (cancels a running countdown) |
+| Ctrl+Shift+P | Pause / resume |
+| Ctrl+Shift+S | Screenshot |
 
 ### Engineering standards
 
@@ -117,6 +121,7 @@ enabled.
 
 ## 4. Documentation index
 
+- [Phase 5 Report](docs/PHASE_5_REPORT.md) — remaining features, the Vortice migration and what still needs a manual check.
 - [Phase 4.1 Report](docs/PHASE_4_1_REPORT.md) — review findings and the first end-to-end MP4 pipeline.
 - [Phase 0.2.1 Report](docs/PHASE_0_2_1_REPORT.md) — lifecycle, UI-threading and shutdown repairs with evidence.
 - [Phase 0.2 Audit](docs/PHASE_0_2_AUDIT.md) — what is implemented, partial, missing, or broken.

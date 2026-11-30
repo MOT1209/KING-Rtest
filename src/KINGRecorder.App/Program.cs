@@ -89,6 +89,10 @@ public static class Program
         services.AddKingRecorderInfrastructure();
         services.AddKingRecorderCapture();
         services.AddKingRecorderAudio();
+
+        // Desktop-wide click capture for click highlighting; registered before the recording layer's fallback.
+        services.AddSingleton<LowLevelMouseHook>();
+        services.AddSingleton<IMouseClickSource>(static provider => provider.GetRequiredService<LowLevelMouseHook>());
         services.AddKingRecorderRecording();
 
         // UI thread access for the ViewModel. The WinUI DispatcherQueue only exists once the XAML thread is

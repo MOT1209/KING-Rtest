@@ -268,11 +268,11 @@ internal sealed class FakeVideoCompositor : IVideoCompositor
 
     public WebcamOverlaySettings? Settings { get; private set; }
 
-    public Task StartAsync(WebcamOverlaySettings settings, int frameWidth, int frameHeight, CancellationToken ct = default)
+    public Task StartAsync(RecordingOptions options, int frameWidth, int frameHeight, CancellationToken ct = default)
     {
         StartCount++;
-        Settings = settings;
-        IsActive = settings.IsEnabled;
+        Settings = options.WebcamSettings;
+        IsActive = options.WebcamSettings.IsEnabled;
         return Task.CompletedTask;
     }
 
