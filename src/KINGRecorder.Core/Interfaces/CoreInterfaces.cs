@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.Threading;
 using System.Threading.Tasks;
 using KINGRecorder.Core.Enums;
@@ -9,8 +10,26 @@ namespace KINGRecorder.Core.Interfaces;
 
 public interface IScreenCaptureService : IDisposable
 {
+    /// <summary>
+    /// Raised for every captured frame, on a capture thread. The texture in the event arguments is only valid
+    /// while the handler runs; a consumer that needs it later must copy it.
+    /// </summary>
     event EventHandler<FrameArrivedEventArgs>? FrameArrived;
+
+    /// <summary>
+    /// Raised when the captured source disappears (the window was closed, the display was disconnected). No
+    /// further frames arrive afterwards; the recording should be stopped.
+    /// </summary>
+    event EventHandler? CaptureSourceClosed;
+
     bool IsCapturing { get; }
+
+    /// <summary>
+    /// Returns the size in physical pixels (even-aligned) of the frames that <see cref="StartCaptureAsync"/> would
+    /// deliver for <paramref name="options"/>, without starting a capture. The encoder is configured with it.
+    /// </summary>
+    Size ResolveCaptureSize(RecordingOptions options);
+
     Task<IReadOnlyList<DisplayInfo>> GetDisplaysAsync(CancellationToken ct = default);
     Task<IReadOnlyList<WindowInfo>> GetOpenWindowsAsync(CancellationToken ct = default);
     Task StartCaptureAsync(RecordingOptions options, CancellationToken ct = default);
@@ -44,8 +63,23 @@ public interface IVideoCompositor : IDisposable
 
 public interface IEncoderService : IDisposable
 {
-    Task InitializeAsync(string outputPath, int width, int height, int fps, int bitrateBps, CancellationToken ct = default);
-    void WriteVideoSample(IntPtr surfacePointer, TimeSpan timestamp);
+    /// <summary>
+    /// Opens the output file. Video is H.264 at <paramref name="width"/> x <paramref name="height"/>; when
+    /// <paramref name="includeAudio"/> is true an AAC track fed by <see cref="WriteAudioSample"/> is added.
+    /// </summary>
+    Task InitializeAsync(string outputPath, int width, int height, int fps, int bitrateBps, bool includeAudio, CancellationToken ct = default);
+
+    /// <summary>
+    /// Encodes one frame. <paramref name="texturePointer"/> is an <c>ID3D11Texture2D*</c> in BGRA format that is only
+    /// valid for the duration of the call; <paramref name="sourceRegion"/> is the part of it that holds the picture.
+    /// <paramref name="timestamp"/> uses the <see cref="KINGRecorder.Core.Timing.SystemClock"/> time base.
+    /// </summary>
+    void WriteVideoSample(IntPtr texturePointer, Rectangle sourceRegion, TimeSpan timestamp);
+
+    /// <summary>
+    /// Encodes interleaved 16-bit PCM, 48 kHz, stereo audio (<see cref="AudioDataEventArgs"/>). The timestamp uses
+    /// the <see cref="KINGRecorder.Core.Timing.SystemClock"/> time base.
+    /// </summary>
     void WriteAudioSample(byte[] audioBuffer, int length, TimeSpan timestamp);
     Task FinalizeAsync(CancellationToken ct = default);
 }
@@ -74,17 +108,24 @@ public interface IRecordingEngine : IDisposable, IAsyncDisposable
 
 public class FrameArrivedEventArgs : EventArgs
 {
-    public IntPtr SurfacePointer { get; }
-    public TimeSpan Timestamp { get; }
-    public int Width { get; }
-    public int Height { get; }
+    /// <summary>An <c>ID3D11Texture2D*</c> (BGRA) owned by the capture source, valid only during the event.</summary>
+    public IntPtr TexturePointer { get; }
 
-    public FrameArrivedEventArgs(IntPtr surfacePointer, TimeSpan timestamp, int width, int height)
+    /// <summary>The part of the texture holding the picture, in physical pixels (crop for custom-area capture).</summary>
+    public Rectangle SourceRegion { get; }
+
+    /// <summary>Capture time in the <see cref="KINGRecorder.Core.Timing.SystemClock"/> time base.</summary>
+    public TimeSpan Timestamp { get; }
+
+    public int Width => SourceRegion.Width;
+
+    public int Height => SourceRegion.Height;
+
+    public FrameArrivedEventArgs(IntPtr texturePointer, Rectangle sourceRegion, TimeSpan timestamp)
     {
-        SurfacePointer = surfacePointer;
+        TexturePointer = texturePointer;
+        SourceRegion = sourceRegion;
         Timestamp = timestamp;
-        Width = width;
-        Height = height;
     }
 }
 
@@ -100,8 +141,18 @@ public class WebcamFrameEventArgs : EventArgs
     }
 }
 
+/// <summary>
+/// Mixed audio ready for encoding: interleaved 16-bit PCM, 48 kHz, stereo (<see cref="SampleRate"/>,
+/// <see cref="Channels"/>, <see cref="BitsPerSample"/>). The timestamp uses the <see cref="KINGRecorder.Core.Timing.SystemClock"/> time base.
+/// </summary>
 public class AudioDataEventArgs : EventArgs
 {
+    public const int SampleRate = 48000;
+    public const int Channels = 2;
+    public const int BitsPerSample = 16;
+    public const int BlockAlign = Channels * BitsPerSample / 8;
+    public const int BytesPerSecond = SampleRate * BlockAlign;
+
     public byte[] Buffer { get; }
     public int BytesRecorded { get; }
     public TimeSpan Timestamp { get; }

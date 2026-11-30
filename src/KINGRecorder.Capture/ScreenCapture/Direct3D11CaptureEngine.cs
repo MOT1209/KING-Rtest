@@ -14,12 +14,15 @@ using Windows.Graphics.DirectX.Direct3D11;
 using Windows.Foundation;
 using WinRT;
 using Microsoft.Extensions.Logging;
+using KINGRecorder.Capture.Interop;
 using KINGRecorder.Core.Enums;
 using KINGRecorder.Core.Exceptions;
 using KINGRecorder.Core.Interfaces;
+using KINGRecorder.Core.Media;
 using KINGRecorder.Core.Models;
 using SharpDX.Direct3D11;
 using Device = SharpDX.Direct3D11.Device;
+using Size = System.Drawing.Size;
 
 namespace KINGRecorder.Capture.ScreenCapture;
 
@@ -39,9 +42,15 @@ public sealed class Direct3D11CaptureEngine : IScreenCaptureService, IAsyncDispo
     private long _capturedFramesCount;
     private long _droppedFramesCount;
     private CaptureRegion? _captureRegion;
+    private Rectangle? _cropRegion;
+    private long _frameErrorCount;
 
     // Declared by IScreenCaptureService; raised by the Phase 1 frame pool when frames arrive.
     public event EventHandler<FrameArrivedEventArgs>? FrameArrived;
+
+    /// <inheritdoc />
+    public event EventHandler? CaptureSourceClosed;
+
     public bool IsCapturing { get; private set; }
 
     /// <summary>Total frames delivered by the frame pool since capture started.</summary>
@@ -52,7 +61,7 @@ public sealed class Direct3D11CaptureEngine : IScreenCaptureService, IAsyncDispo
 
     /// <summary>
     /// Region (in logical DIP coordinates) requested for custom-area capture. Null for full-screen/window modes.
-    /// Stored for downstream cropping; the frame pool itself always captures the full display.
+    /// The frame pool captures the whole display; frames are delivered with this region (in pixels) as their source region.
     /// </summary>
     public CaptureRegion? CaptureRegion => _captureRegion;
 
@@ -319,42 +328,73 @@ public sealed class Direct3D11CaptureEngine : IScreenCaptureService, IAsyncDispo
         return Task.FromResult<IReadOnlyList<WindowInfo>>(windows);
     }
 
+    /// <inheritdoc />
+    public Size ResolveCaptureSize(RecordingOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+
+        var item = CreateCaptureItem(options);
+        var itemSize = item.Size;
+        var crop = ResolveCropRegion(options, itemSize.Width, itemSize.Height);
+        var size = crop is { } region ? region.Size : new Size(itemSize.Width, itemSize.Height);
+        return VideoDimensions.AlignToEven(size);
+    }
+
     public Task StartCaptureAsync(RecordingOptions options, CancellationToken ct = default)
     {
+        ArgumentNullException.ThrowIfNull(options);
         ct.ThrowIfCancellationRequested();
 
-        _logger.LogInformation("Initializing Direct3D 11 screen capture in mode {Mode}", options.Mode);
-        IsCapturing = false;
+        lock (_syncLock)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
 
-        Interlocked.Exchange(ref _capturedFramesCount, 0);
-        Interlocked.Exchange(ref _droppedFramesCount, 0);
-        _captureRegion = options.Mode == CaptureMode.CustomArea ? options.CustomRegion : null;
+            _logger.LogInformation("Initializing Direct3D 11 screen capture in mode {Mode}", options.Mode);
 
-        // Phase 1 (task 3): build the Windows.Graphics.Capture frame pool and capture session.
-        // The frame pool delivers zero-copy GPU frames through FrameArrived.
-        var captureItem = CreateCaptureItem(options);
-        var d3dDevice = CreateD3d11Device();
-        var winRtDevice = CreateWinRtDevice(d3dDevice);
+            // A previous session that was not stopped cleanly must not leak its device or keep raising frames.
+            ReleaseCaptureResources();
 
-        _captureItem = captureItem;
-        _d3dDevice = d3dDevice;
-        _winRtDevice = winRtDevice;
-        _lastSize = captureItem.Size;
+            Interlocked.Exchange(ref _capturedFramesCount, 0);
+            Interlocked.Exchange(ref _droppedFramesCount, 0);
+            Interlocked.Exchange(ref _frameErrorCount, 0);
+            _captureRegion = options.Mode == CaptureMode.CustomArea ? options.CustomRegion : null;
 
-        _framePool = Direct3D11CaptureFramePool.CreateFreeThreaded(
-            winRtDevice,
-            DirectXPixelFormat.B8G8R8A8UIntNormalized,
-            2,
-            _lastSize);
+            try
+            {
+                var captureItem = CreateCaptureItem(options);
+                _captureItem = captureItem;
+                _lastSize = captureItem.Size;
+                _cropRegion = ResolveCropRegion(options, _lastSize.Width, _lastSize.Height);
 
-        _framePool.FrameArrived += OnFrameArrived;
-        captureItem.Closed += OnCaptureItemClosed;
+                _d3dDevice = CreateD3d11Device();
+                _winRtDevice = CreateWinRtDevice(_d3dDevice);
 
-        _session = _framePool.CreateCaptureSession(captureItem);
-        _session.IsCursorCaptureEnabled = true;
+                _framePool = Direct3D11CaptureFramePool.CreateFreeThreaded(
+                    _winRtDevice,
+                    DirectXPixelFormat.B8G8R8A8UIntNormalized,
+                    2,
+                    _lastSize);
 
-        _session.StartCapture();
-        IsCapturing = true;
+                _framePool.FrameArrived += OnFrameArrived;
+                captureItem.Closed += OnCaptureItemClosed;
+
+                _session = _framePool.CreateCaptureSession(captureItem);
+                _session.IsCursorCaptureEnabled = true;
+                _session.StartCapture();
+                IsCapturing = true;
+
+                _logger.LogInformation(
+                    "Screen capture started. Item={Width}x{Height}, Crop={Crop}",
+                    _lastSize.Width,
+                    _lastSize.Height,
+                    _cropRegion?.ToString() ?? "(none)");
+            }
+            catch
+            {
+                ReleaseCaptureResources();
+                throw;
+            }
+        }
 
         return Task.CompletedTask;
     }
@@ -363,16 +403,11 @@ public sealed class Direct3D11CaptureEngine : IScreenCaptureService, IAsyncDispo
     {
         lock (_syncLock)
         {
-            _logger.LogInformation("Stopping Direct3D 11 screen capture.");
-            IsCapturing = false;
-
-            _session?.Dispose();
-            _session = null;
-
-            _framePool?.Dispose();
-            _framePool = null;
-
-            _captureItem = null;
+            _logger.LogInformation(
+                "Stopping Direct3D 11 screen capture. Captured={Captured}, Dropped={Dropped}",
+                CapturedFramesCount,
+                DroppedFramesCount);
+            ReleaseCaptureResources();
         }
 
         return Task.CompletedTask;
@@ -388,21 +423,7 @@ public sealed class Direct3D11CaptureEngine : IScreenCaptureService, IAsyncDispo
             }
 
             _disposed = true;
-            IsCapturing = false;
-
-            _session?.Dispose();
-            _session = null;
-
-            _framePool?.Dispose();
-            _framePool = null;
-
-            _captureItem = null;
-
-            _d3dDevice?.Dispose();
-            _d3dDevice = null;
-
-            _winRtDevice?.Dispose();
-            _winRtDevice = null;
+            ReleaseCaptureResources();
         }
 
         GC.SuppressFinalize(this);
@@ -414,50 +435,199 @@ public sealed class Direct3D11CaptureEngine : IScreenCaptureService, IAsyncDispo
         return ValueTask.CompletedTask;
     }
 
+    /// <summary>
+    /// Unsubscribes from and releases every per-session WinRT and Direct3D object. Must be called under
+    /// <see cref="_syncLock"/>; safe to call when nothing was started.
+    /// </summary>
+    private void ReleaseCaptureResources()
+    {
+        IsCapturing = false;
+
+        if (_framePool is not null)
+        {
+            _framePool.FrameArrived -= OnFrameArrived;
+        }
+
+        if (_captureItem is not null)
+        {
+            _captureItem.Closed -= OnCaptureItemClosed;
+        }
+
+        DisposeQuietly(_session, "capture session");
+        _session = null;
+
+        DisposeQuietly(_framePool, "frame pool");
+        _framePool = null;
+
+        _captureItem = null;
+        _cropRegion = null;
+
+        DisposeQuietly(_winRtDevice, "WinRT Direct3D device");
+        _winRtDevice = null;
+
+        DisposeQuietly(_d3dDevice, "Direct3D 11 device");
+        _d3dDevice = null;
+    }
+
+    private void DisposeQuietly(IDisposable? disposable, string name)
+    {
+        try
+        {
+            disposable?.Dispose();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to release the {Resource}.", name);
+        }
+    }
+
+    /// <summary>
+    /// Translates the custom-area selection into physical pixels clamped to the captured surface. Returns
+    /// <c>null</c> for full-screen and window capture.
+    /// </summary>
+    public static Rectangle? ResolveCropRegion(RecordingOptions options, int surfaceWidth, int surfaceHeight)
+    {
+        if (options.Mode != CaptureMode.CustomArea)
+        {
+            return null;
+        }
+
+        if (options.CustomRegion is null)
+        {
+            throw new ArgumentException("Custom-area capture requires a selection region.", nameof(options));
+        }
+
+        var pixels = VideoDimensions.ClampToSurface(TranslateCaptureRegionToPixels(options.CustomRegion), surfaceWidth, surfaceHeight);
+        if (pixels.IsEmpty)
+        {
+            throw new ArgumentException("The selected capture region lies outside the captured display.", nameof(options));
+        }
+
+        return pixels;
+    }
+
+    /// <summary>
+    /// The part of a frame that holds the picture: the content area (which can be smaller than the pool texture
+    /// while a window is being resized), intersected with the custom-area crop when one is active.
+    /// </summary>
+    public static Rectangle ComputeSourceRegion(int contentWidth, int contentHeight, int textureWidth, int textureHeight, Rectangle? crop)
+    {
+        var content = VideoDimensions.ClampToSurface(
+            new Rectangle(0, 0, contentWidth, contentHeight),
+            textureWidth,
+            textureHeight);
+
+        if (crop is not { } cropRegion || content.IsEmpty)
+        {
+            return content;
+        }
+
+        var cropped = Rectangle.Intersect(content, cropRegion);
+        return cropped.Width <= 0 || cropped.Height <= 0 ? Rectangle.Empty : cropped;
+    }
+
     private void OnFrameArrived(Direct3D11CaptureFramePool sender, object args)
     {
-        using var frame = sender.TryGetNextFrame();
-        if (frame is null)
+        lock (_syncLock)
+        {
+            // A frame that races StopCaptureAsync belongs to a pool that is already released.
+            if (!ReferenceEquals(sender, _framePool))
+            {
+                return;
+            }
+
+            using var frame = sender.TryGetNextFrame();
+            if (frame is null)
+            {
+                Interlocked.Increment(ref _droppedFramesCount);
+                return;
+            }
+
+            Interlocked.Increment(ref _capturedFramesCount);
+
+            var contentSize = frame.ContentSize;
+            var handler = FrameArrived;
+            if (handler is not null && frame.Surface is not null)
+            {
+                DeliverFrame(handler, frame, contentSize);
+            }
+
+            if (contentSize.Width != _lastSize.Width || contentSize.Height != _lastSize.Height)
+            {
+                // The window was resized: rebuild the pool so later frames carry the full new content.
+                _lastSize = contentSize;
+                try
+                {
+                    sender.Recreate(_winRtDevice, DirectXPixelFormat.B8G8R8A8UIntNormalized, 2, _lastSize);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Failed to recreate the capture frame pool for the new content size {Width}x{Height}.", contentSize.Width, contentSize.Height);
+                }
+            }
+        }
+    }
+
+    private void DeliverFrame(EventHandler<FrameArrivedEventArgs> handler, Direct3D11CaptureFrame frame, SizeInt32 contentSize)
+    {
+        var texture = IntPtr.Zero;
+        try
+        {
+            var surface = ((IWinRTObject)frame.Surface).NativeObject.ThisPtr;
+            texture = CaptureInterop.GetTexture2D(surface);
+
+            // The pool texture keeps the size the pool was created with; content may be smaller or larger.
+            var region = ComputeSourceRegion(contentSize.Width, contentSize.Height, _lastSize.Width, _lastSize.Height, _cropRegion);
+            if (region.IsEmpty)
+            {
+                Interlocked.Increment(ref _droppedFramesCount);
+                return;
+            }
+
+            // SystemRelativeTime is QPC based, the same time base as SystemClock, so audio and video align.
+            handler(this, new FrameArrivedEventArgs(texture, region, frame.SystemRelativeTime));
+        }
+        catch (Exception ex)
         {
             Interlocked.Increment(ref _droppedFramesCount);
-            return;
+            if (Interlocked.Increment(ref _frameErrorCount) == 1)
+            {
+                _logger.LogError(ex, "Delivering a captured frame failed; further failures in this session are counted but not logged.");
+            }
         }
-
-        Interlocked.Increment(ref _capturedFramesCount);
-
-        var contentSize = frame.ContentSize;
-        if (contentSize.Width != _lastSize.Width || contentSize.Height != _lastSize.Height)
+        finally
         {
-            _lastSize = contentSize;
-            try
+            if (texture != IntPtr.Zero)
             {
-                _framePool?.Recreate(_winRtDevice, DirectXPixelFormat.B8G8R8A8UIntNormalized, 2, _lastSize);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to recreate the capture frame pool for the new content size {Width}x{Height}.", contentSize.Width, contentSize.Height);
-                Interlocked.Increment(ref _droppedFramesCount);
+                Marshal.Release(texture);
             }
         }
-
-        FrameArrived?.Invoke(this, new FrameArrivedEventArgs(
-            frame.Surface is null ? IntPtr.Zero : ((WinRT.IWinRTObject)frame.Surface).NativeObject.ThisPtr,
-            frame.SystemRelativeTime,
-            contentSize.Width,
-            contentSize.Height));
     }
 
     private void OnCaptureItemClosed(GraphicsCaptureItem sender, object args)
     {
-        StopCaptureAsync(CancellationToken.None);
+        _logger.LogWarning("The captured window or display was closed; no further frames will arrive.");
+        try
+        {
+            CaptureSourceClosed?.Invoke(this, EventArgs.Empty);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "A CaptureSourceClosed subscriber threw.");
+        }
     }
 
     private GraphicsCaptureItem CreateCaptureItem(RecordingOptions options)
     {
         switch (options.Mode)
         {
-            case CaptureMode.Window when options.TargetWindow is not null:
+            case CaptureMode.Window:
             {
+                if (options.TargetWindow is null)
+                {
+                    throw new ArgumentException("Window capture requires a target window.", nameof(options));
+                }
+
                 var windowId = new Windows.UI.WindowId { Value = (ulong)options.TargetWindow.Handle.ToInt64() };
                 var item = GraphicsCaptureItem.TryCreateFromWindowId(windowId);
                 if (item is null)
@@ -465,39 +635,59 @@ public sealed class Direct3D11CaptureEngine : IScreenCaptureService, IAsyncDispo
                     throw new InvalidOperationException(
                         $"Windows.Graphics.Capture could not create a capture item for window handle {options.TargetWindow.Handle}.");
                 }
+
                 return item;
             }
 
             case CaptureMode.FullScreen:
             case CaptureMode.CustomArea:
             {
-                // DisplayServices.FindAll() returns the DisplayIds of all connected displays.
-                // DisplayId carries no human-readable metadata in this projection, so the first
-                // entry (typically the primary display) is used when a specific target cannot be
-                // correlated; TargetDisplay.IsPrimary is honoured best-effort.
-                var displayIds = Windows.Graphics.Display.DisplayServices.FindAll();
-                if (displayIds is null || displayIds.Length == 0)
-                {
-                    throw new InvalidOperationException("No displays available for Windows.Graphics.Capture.");
-                }
-
-                Windows.Graphics.DisplayId chosen = displayIds[0];
-                if (options.TargetDisplay is { IsPrimary: true } && displayIds.Length > 0)
-                {
-                    chosen = displayIds[0];
-                }
-
-                var item = GraphicsCaptureItem.TryCreateFromDisplayId(chosen);
-                if (item is null)
-                {
-                    throw new InvalidOperationException("Windows.Graphics.Capture could not create a capture item for the selected display.");
-                }
-                return item;
+                var monitor = FindMonitor(options.TargetDisplay);
+                return CaptureInterop.CreateItemForMonitor(monitor);
             }
 
             default:
                 throw new NotSupportedException($"Capture mode {options.Mode} is not supported by the Windows.Graphics.Capture pipeline.");
         }
+    }
+
+    /// <summary>
+    /// Finds the HMONITOR of <paramref name="display"/> by its device name (as reported by
+    /// <see cref="GetDisplaysAsync"/>); falls back to the primary monitor when no display was chosen or it is gone.
+    /// </summary>
+    private IntPtr FindMonitor(DisplayInfo? display)
+    {
+        if (display is not null && !string.IsNullOrWhiteSpace(display.DeviceId))
+        {
+            var match = IntPtr.Zero;
+            EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr hMonitor, IntPtr hdc, ref RECT rect, IntPtr data) =>
+            {
+                var info = new MONITORINFOEX { cbSize = (uint)Marshal.SizeOf<MONITORINFOEX>() };
+                if (GetMonitorInfo(hMonitor, ref info)
+                    && string.Equals(info.szDevice?.Trim(), display.DeviceId, StringComparison.OrdinalIgnoreCase))
+                {
+                    match = hMonitor;
+                    return false;
+                }
+
+                return true;
+            }, IntPtr.Zero);
+
+            if (match != IntPtr.Zero)
+            {
+                return match;
+            }
+
+            _logger.LogWarning("Display {DeviceId} is no longer connected; capturing the primary display instead.", display.DeviceId);
+        }
+
+        var primary = MonitorFromPoint(new POINT(), MONITOR_DEFAULTTOPRIMARY);
+        if (primary == IntPtr.Zero)
+        {
+            throw new InvalidOperationException("No display is available for Windows.Graphics.Capture.");
+        }
+
+        return primary;
     }
 
     private Device CreateD3d11Device()
@@ -538,6 +728,17 @@ public sealed class Direct3D11CaptureEngine : IScreenCaptureService, IAsyncDispo
     private const uint DM_DISPLAYFREQUENCY = 0x00400000;
     private const int ENUM_CURRENT_SETTINGS = -1;
     private const int MDT_EFFECTIVE_DPI = 0;
+    private const uint MONITOR_DEFAULTTOPRIMARY = 0x00000001;
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromPoint(POINT pt, uint dwFlags);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT
+    {
+        public int X;
+        public int Y;
+    }
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr lprcClip, MonitorEnumProc lpfnEnum, IntPtr dwData);

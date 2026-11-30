@@ -38,14 +38,14 @@ namespace KINGRecorder.Recording;
 /// best-effort synchronous path for callers that cannot await, and never disposes container-owned services.
 /// </para>
 /// <para>
-/// Honest limitations in Phase 0.2.1, expressed in code rather than in comments alone:
+/// Pipeline (Phase 4.1): the capture source reports the frame size, the encoder is opened with it, then screen
+/// and audio capture start and feed the encoder directly. Limitations expressed in code rather than in comments:
 /// <list type="bullet">
-/// <item><description>Screen capture, audio capture, video composition and encoding are not implemented.
-/// The registered implementations throw <see cref="NotSupportedException"/>.</description></item>
-/// <item><description>Pause/resume are not supported, because there is no capture or encoding pipeline to suspend.
-/// <see cref="PauseRecordingAsync"/> throws instead of only stopping a timer.</description></item>
-/// <item><description><see cref="DurationUpdated"/> is raised once with the final duration when a session is
-/// stopped; periodic ticking arrives together with the real capture pipeline.</description></item>
+/// <item><description>The webcam compositor is not implemented (Phase 2); the registered compositor is unused.</description></item>
+/// <item><description>Pause/resume are not supported yet; <see cref="PauseRecordingAsync"/> throws instead of
+/// pretending to suspend the encoder.</description></item>
+/// <item><description><see cref="DurationUpdated"/> ticks once per second while recording and once more with
+/// the final duration when a session is stopped.</description></item>
 /// </list>
 /// </para>
 /// </remarks>
@@ -84,6 +84,14 @@ public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
     private readonly SemaphoreSlim _shutdownGate = new(1, 1);
 
     private readonly Stopwatch _stopwatch = new();
+
+    /// <summary>Interval of the <see cref="DurationUpdated"/> ticks while recording.</summary>
+    private static readonly TimeSpan DurationTickInterval = TimeSpan.FromSeconds(1);
+
+    /// <summary>Guards <see cref="_durationTimer"/> so a tick can never run after the session ended.</summary>
+    private readonly object _durationTickLock = new();
+
+    private Timer? _durationTimer;
 
     private RecordingOptions? _currentOptions;
 
@@ -260,15 +268,29 @@ public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
                 // in-flight initialization, and the session must abort the partial resources it had opened.
                 using var linkedCancellation = CreateLinkedCancellationToken(ct);
 
-                // Throws NotSupportedException with the UnavailableEncoderService registered in Phase 0.2.
-                await _encoder.InitializeAsync(session.OutputPath, 1920, 1080, (int)options.FrameRate, 10000000, linkedCancellation.Token).ConfigureAwait(false);
+                // The encoder is opened with the real (even-aligned) size of the captured display, window or region.
+                var frameSize = _screenCapture.ResolveCaptureSize(options);
+                var fps = (int)options.FrameRate;
+                var includeAudio = options.CaptureMicrophone || options.CaptureSystemAudio;
+                await _encoder.InitializeAsync(
+                    session.OutputPath,
+                    frameSize.Width,
+                    frameSize.Height,
+                    fps,
+                    EstimateBitrate(frameSize.Width, frameSize.Height, fps, options.Quality),
+                    includeAudio,
+                    linkedCancellation.Token).ConfigureAwait(false);
                 _encoderStarted = true;
                 session.RegisterCreatedFile(session.OutputPath);
 
-                await _screenCapture.StartCaptureAsync(options, linkedCancellation.Token).ConfigureAwait(false);
-                _captureStarted = true;
+                // Subscribe before starting so the first frame (often the only one of a static screen) is kept.
                 _screenCapture.FrameArrived += OnCaptureFrameArrived;
+                _screenCapture.CaptureSourceClosed += OnCaptureSourceClosed;
+                _captureStarted = true;
+                await _screenCapture.StartCaptureAsync(options, linkedCancellation.Token).ConfigureAwait(false);
 
+                _audioCapture.AudioDataAvailable += OnAudioDataArrived;
+                _audioStarted = true;
                 await _audioCapture.StartAsync(
                     options.CaptureMicrophone,
                     options.MicrophoneDeviceId,
@@ -276,13 +298,12 @@ public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
                     options.CaptureSystemAudio,
                     options.SystemAudioVolume,
                     linkedCancellation.Token).ConfigureAwait(false);
-                _audioStarted = true;
-                _audioCapture.AudioDataAvailable += OnAudioDataArrived;
 
                 linkedCancellation.Token.ThrowIfCancellationRequested();
 
                 _stopwatch.Restart();
                 SetState(RecordingState.Recording);
+                StartDurationTicks();
             }
             catch (OperationCanceledException)
             {
@@ -335,7 +356,7 @@ public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
 
     /// <inheritdoc />
     /// <exception cref="NotSupportedException">
-    /// Pause is not available until a real capture/encode pipeline exists (Phase 1+). The engine refuses
+    /// Pause is not available yet: the encoder cannot suspend and rebase its timeline. The engine refuses
     /// to enter <see cref="RecordingState.Paused"/> and the recording keeps running.
     /// </exception>
     public Task PauseRecordingAsync(CancellationToken ct = default)
@@ -348,10 +369,10 @@ public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
             throw new InvalidOperationException($"Cannot pause when in state {currentState}. Only an active recording can be paused.");
         }
 
-        _logger.LogWarning("Pause requested while recording, but no capture or encoding pipeline exists to suspend.");
+        _logger.LogWarning("Pause requested while recording, but pausing is not supported yet.");
 
         throw new NotSupportedException(
-            "Pausing a recording is not supported: no capture or encoding pipeline is implemented yet, so there is nothing to suspend. " +
+            "Pausing a recording is not supported yet: the encoder cannot suspend its timeline. " +
             "Stop the recording and start a new one instead.");
     }
 
@@ -367,7 +388,7 @@ public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
         }
 
         throw new NotSupportedException(
-            "Resuming a recording is not supported: no capture or encoding pipeline is implemented yet, so a recording can never enter the paused state.");
+            "Resuming a recording is not supported yet, so a recording can never enter the paused state.");
     }
 
     public async Task<RecordingItem> StopRecordingAsync(CancellationToken ct = default)
@@ -386,6 +407,7 @@ public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
                     $"Cannot stop recording when in state {currentState}. Only an active recording can be stopped.");
             }
 
+            StopDurationTicks();
             SetState(RecordingState.Stopping);
             _stopwatch.Stop();
 
@@ -405,6 +427,7 @@ public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
                 if (_captureStarted)
                 {
                     _screenCapture.FrameArrived -= OnCaptureFrameArrived;
+                    _screenCapture.CaptureSourceClosed -= OnCaptureSourceClosed;
                     await _screenCapture.StopCaptureAsync(linkedCancellation.Token).ConfigureAwait(false);
                     _captureStarted = false;
                 }
@@ -429,7 +452,7 @@ public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
                 if (outputPath is null || !File.Exists(outputPath))
                 {
                     throw new VideoEncoderException(
-                        "Recording output file was not generated because the encoding pipeline is not implemented in Phase 0.2.");
+                        "The encoder reported success but no recording file exists at the output path.");
                 }
 
                 var fileInfo = new FileInfo(outputPath);
@@ -441,7 +464,7 @@ public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
                     Duration: duration,
                     FileSizeBytes: fileInfo.Length,
                     CreatedAtUtc: DateTime.UtcNow,
-                    Resolution: options?.Resolution.ToString() ?? "1080p",
+                    Resolution: options?.Resolution.ToString() ?? VideoResolutionPreset.Original.ToString(),
                     Fps: (int)(options?.FrameRate ?? VideoFrameRate.Fps60),
                     IsScreenshot: false);
 
@@ -500,6 +523,7 @@ public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
             }
 
             _logger.LogInformation("Cancelling recording session from state {State}.", currentState);
+            StopDurationTicks();
 
             // Cancelling an active session aborts the pipeline without finalizing the output file.
             if (currentState is RecordingState.Recording or RecordingState.Paused)
@@ -534,8 +558,94 @@ public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
     {
         if (_encoderStarted)
         {
-            _encoder.WriteVideoSample(e.SurfacePointer, e.Timestamp);
+            _encoder.WriteVideoSample(e.TexturePointer, e.SourceRegion, e.Timestamp);
         }
+    }
+
+    /// <summary>
+    /// The captured window or display disappeared. The recording so far is still valid, so it is stopped and
+    /// finalized normally instead of being left in <see cref="RecordingState.Recording"/> with no frames.
+    /// </summary>
+    private void OnCaptureSourceClosed(object? sender, EventArgs e)
+    {
+        _logger.LogWarning("The capture source closed during the recording; stopping and finalizing the session.");
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                if (State == RecordingState.Recording)
+                {
+                    await StopRecordingAsync().ConfigureAwait(false);
+                }
+            }
+            catch (ObjectDisposedException ex)
+            {
+                _logger.LogDebug(ex, "The engine shut down when the capture source closed.");
+            }
+            catch (InvalidOperationException ex)
+            {
+                // The session already ended through another path (user stop, cancel).
+                _logger.LogDebug(ex, "The recording had already ended when its capture source closed.");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Stopping the recording after its capture source closed failed.");
+            }
+        });
+    }
+
+    private void StartDurationTicks()
+    {
+        lock (_durationTickLock)
+        {
+            _durationTimer?.Dispose();
+            _durationTimer = new Timer(
+                static state => ((RecordingEngine)state!).OnDurationTick(),
+                this,
+                DurationTickInterval,
+                DurationTickInterval);
+        }
+    }
+
+    private void StopDurationTicks()
+    {
+        lock (_durationTickLock)
+        {
+            _durationTimer?.Dispose();
+            _durationTimer = null;
+        }
+    }
+
+    private void OnDurationTick()
+    {
+        // Holding the lock while raising means StopDurationTicks returns only after an in-flight tick finished,
+        // so the final duration raised on stop is always the last value subscribers see.
+        lock (_durationTickLock)
+        {
+            if (_durationTimer is null || State != RecordingState.Recording)
+            {
+                return;
+            }
+
+            RaiseDurationUpdatedSafely(_stopwatch.Elapsed);
+        }
+    }
+
+    /// <summary>
+    /// H.264 bitrate from the frame size, rate and quality preset (bits per pixel per frame), clamped to a range
+    /// every hardware and software encoder accepts.
+    /// </summary>
+    public static int EstimateBitrate(int width, int height, int fps, VideoQuality quality)
+    {
+        var bitsPerPixel = quality switch
+        {
+            VideoQuality.Low => 0.05,
+            VideoQuality.Medium => 0.08,
+            _ => 0.12,
+        };
+
+        var bitrate = (double)width * height * Math.Max(fps, 1) * bitsPerPixel;
+        return (int)Math.Clamp(Math.Round(bitrate), 2_000_000, 60_000_000);
     }
 
     private void OnAudioDataArrived(object? sender, AudioDataEventArgs e)
@@ -551,6 +661,7 @@ public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
         if (_captureStarted)
         {
             _screenCapture.FrameArrived -= OnCaptureFrameArrived;
+            _screenCapture.CaptureSourceClosed -= OnCaptureSourceClosed;
             try
             {
                 await _screenCapture.StopCaptureAsync(CancellationToken.None).ConfigureAwait(false);
@@ -667,6 +778,7 @@ public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
     /// </summary>
     private void ResetSessionState()
     {
+        StopDurationTicks();
         _stopwatch.Reset();
         _currentOptions = null;
         _session?.Dispose();

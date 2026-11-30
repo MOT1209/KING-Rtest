@@ -4,13 +4,13 @@
 **Target Platform:** Windows 11 (Build 22621+) / Windows 10 (Build 22621+), x64
 **Architecture:** Native Windows Desktop (WinUI 3 + Windows App SDK 1.5 + .NET 10)
 **Design Identity:** Premium KING (charcoal black, gold, recording red)
-**Engineering phase:** 1.0 (screen capture in progress) — Lifecycle Reliability & UI Thread Safety (**FOUNDATION READY**, Windows CI green)
+**Engineering phase:** 4.1 — first real MP4 pipeline (capture → mix → encode), **awaiting Windows CI and a manual recording check**
 
-> **Honest status (Phase 1 in progress):** the native application shell, native device enumeration, the recording
-> **session state machine**, and a real Windows.Graphics.Capture pipeline (display + window capture, D3D11 device,
-> frame pool, `FrameArrived`) exist. 167 automated tests pass on Windows CI. Webcam capture, WASAPI audio capture,
-> the GPU compositor, H.264/AAC/MP4 encoding and the recording dashboard **do not exist yet** and throw
-> `NotSupportedException` rather than producing fake recordings; an end-to-end MP4 is not yet produced.
+> **Honest status (Phase 4.1):** screen capture (display, window, custom area), WASAPI system + microphone audio
+> and Media Foundation H.264/AAC/MP4 encoding are wired end to end on one QPC time base. The pipeline is covered
+> by unit tests for its pure parts (timestamps, frame geometry, audio conversion, resampling, mixing, engine wiring)
+> but the native path can only be proven by recording on a real Windows machine; that manual check has **not**
+> been done yet. Webcam overlay, pause/resume and screenshots are not implemented and say so instead of faking output.
 
 ---
 
@@ -28,11 +28,11 @@
 | UI thread dispatching (`IUiDispatcher`, WinUI adapter in `App`, none in `Core`/`Recording`) | Implemented in Phase 0.2.1; unit tested with a fake dispatcher, not against a real `DispatcherQueue` |
 | Coordinated asynchronous shutdown (`ShutdownAsync`, `IAsyncDisposable`, before container disposal) | Implemented in Phase 0.2.1; unit tested in CI |
 | Incomplete output cleanup on failed or cancelled initialization | Implemented in Phase 0.2.1; unit tested with real file assertions |
-| Pause / resume | **Not supported** — no pipeline exists to suspend; engine reports this explicitly |
-| Windows Graphics Capture (`GraphicsCaptureItem`, `Direct3D11CaptureFramePool`) | **Partially implemented** (Phase 1) — display + window capture items, D3D11 device, WinRT interop, frame pool, session, `FrameArrived`; frame consumer/preview still pending |
+| Pause / resume | **Not supported yet** — the encoder cannot suspend its timeline; the engine reports this explicitly |
+| Windows Graphics Capture (`GraphicsCaptureItem`, `Direct3D11CaptureFramePool`) | Implemented (Phase 4.1): chosen display via `HMONITOR`, window, custom-area crop, real `ID3D11Texture2D` per frame, resize handling, source-closed → auto stop. Geometry unit tested; native path needs a manual check |
 | Webcam capture and GPU overlay compositor | **Not implemented** (Phase 2) |
-| WASAPI system/microphone capture and mixing | **Not implemented** (Phase 3) |
-| H.264/AAC/MP4 encoding (Media Foundation) | **Not implemented** (Phase 4) |
+| WASAPI system/microphone capture and mixing | Implemented (Phase 4.1): any device format → 48 kHz stereo, clock-driven mixer (continuous track even when loopback is silent). Conversion/resampling/mixing unit tested; devices need a manual check |
+| H.264/AAC/MP4 encoding (Media Foundation) | Implemented (Phase 4.1): native capture size, quality-based bitrate, hardware MFTs enabled, GPU copy + CPU read-back, serialized writes. Needs a manual check on Windows |
 | Recording dashboard, library, hotkeys, native RTL localization | **Not implemented** (Phase 5) |
 
 ### Engineering standards
@@ -117,6 +117,7 @@ enabled.
 
 ## 4. Documentation index
 
+- [Phase 4.1 Report](docs/PHASE_4_1_REPORT.md) — review findings and the first end-to-end MP4 pipeline.
 - [Phase 0.2.1 Report](docs/PHASE_0_2_1_REPORT.md) — lifecycle, UI-threading and shutdown repairs with evidence.
 - [Phase 0.2 Audit](docs/PHASE_0_2_AUDIT.md) — what is implemented, partial, missing, or broken.
 - [Phase 0.2 Implementation Report](docs/PHASE_0_2_IMPLEMENTATION_REPORT.md) — changes, validation evidence, readiness.

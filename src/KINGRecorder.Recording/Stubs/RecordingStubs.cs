@@ -1,4 +1,5 @@
 using System;
+using System.Drawing;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -54,12 +55,12 @@ public sealed class UnavailableWebcamService : IWebcamService
 
 public sealed class UnavailableEncoderService : IEncoderService
 {
-    public Task InitializeAsync(string outputPath, int width, int height, int fps, int bitrateBps, CancellationToken ct = default)
+    public Task InitializeAsync(string outputPath, int width, int height, int fps, int bitrateBps, bool includeAudio, CancellationToken ct = default)
     {
         throw new NotSupportedException("Media Foundation H.264 Encoder is scheduled for Phase 4 implementation.");
     }
 
-    public void WriteVideoSample(IntPtr surfacePointer, TimeSpan timestamp)
+    public void WriteVideoSample(IntPtr texturePointer, Rectangle sourceRegion, TimeSpan timestamp)
     {
         throw new NotSupportedException("Media Foundation H.264 Encoder is scheduled for Phase 4 implementation.");
     }
