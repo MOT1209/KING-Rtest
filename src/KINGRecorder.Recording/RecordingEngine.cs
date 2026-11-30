@@ -578,14 +578,14 @@ public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
                     await StopRecordingAsync().ConfigureAwait(false);
                 }
             }
+            catch (ObjectDisposedException ex)
+            {
+                _logger.LogDebug(ex, "The engine shut down when the capture source closed.");
+            }
             catch (InvalidOperationException ex)
             {
                 // The session already ended through another path (user stop, cancel).
                 _logger.LogDebug(ex, "The recording had already ended when its capture source closed.");
-            }
-            catch (ObjectDisposedException ex)
-            {
-                _logger.LogDebug(ex, "The engine shut down when the capture source closed.");
             }
             catch (Exception ex)
             {
