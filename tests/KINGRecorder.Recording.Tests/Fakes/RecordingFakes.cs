@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -21,6 +22,8 @@ internal sealed class FakeScreenCaptureService : IScreenCaptureService
         remove { }
     }
 
+    public event EventHandler? CaptureSourceClosed;
+
     public bool IsCapturing { get; private set; }
 
     public bool IsDisposed { get; private set; }
@@ -30,6 +33,14 @@ internal sealed class FakeScreenCaptureService : IScreenCaptureService
     public int StopCount { get; private set; }
 
     public Exception? StartFailure { get; set; }
+
+    /// <summary>The frame size reported to the engine; the encoder must be opened with it.</summary>
+    public Size CaptureSize { get; set; } = new(2560, 1440);
+
+    public Size ResolveCaptureSize(RecordingOptions options) => CaptureSize;
+
+    /// <summary>Simulates the captured window being closed by the user.</summary>
+    public void RaiseCaptureSourceClosed() => CaptureSourceClosed?.Invoke(this, EventArgs.Empty);
 
     public int StopFailureCount { get; set; }
 
@@ -152,10 +163,19 @@ internal sealed class FakeEncoderService : IEncoderService
     /// <summary>When set, the encoder finalization fails, so a session that reached the finalize stage has an incomplete output.</summary>
     public Exception? FinalizeFailure { get; set; }
 
-    public async Task InitializeAsync(string outputPath, int width, int height, int fps, int bitrateBps, CancellationToken ct = default)
+    public int Width { get; private set; }
+
+    public int Height { get; private set; }
+
+    public bool IncludeAudio { get; private set; }
+
+    public async Task InitializeAsync(string outputPath, int width, int height, int fps, int bitrateBps, bool includeAudio, CancellationToken ct = default)
     {
         InitializeCount++;
         OutputPath = outputPath;
+        Width = width;
+        Height = height;
+        IncludeAudio = includeAudio;
 
         InitializationEntered.TrySetResult();
 
@@ -188,7 +208,7 @@ internal sealed class FakeEncoderService : IEncoderService
         }
     }
 
-    public void WriteVideoSample(IntPtr surfacePointer, TimeSpan timestamp)
+    public void WriteVideoSample(IntPtr texturePointer, Rectangle sourceRegion, TimeSpan timestamp)
     {
     }
 

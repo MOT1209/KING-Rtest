@@ -5,32 +5,53 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
+using KINGRecorder.Audio.Processing;
 using KINGRecorder.Core.Exceptions;
 using KINGRecorder.Core.Interfaces;
 using KINGRecorder.Core.Models;
+using KINGRecorder.Core.Timing;
 
 namespace KINGRecorder.Audio;
 
+/// <summary>
+/// WASAPI system (loopback) and microphone capture, mixed into one 16-bit PCM, 48 kHz, stereo stream.
+/// </summary>
+/// <remarks>
+/// Each device delivers its own mix format (usually 32-bit float, 44.1 or 48 kHz, two or more channels). Every
+/// buffer is converted to stereo float, resampled to 48 kHz and queued per source. A timer pumps a
+/// <see cref="ClockedAudioMixer"/> that emits a continuous track on the <see cref="SystemClock"/> time base, so
+/// silence on the loopback device and drift between devices cannot stop or desynchronise the audio track.
+/// </remarks>
 public sealed class WasapiAudioCaptureService : IAudioCaptureService
 {
+    private static readonly Guid IeeeFloatSubFormat = new("00000003-0000-0010-8000-00aa00389b71");
+
+    /// <summary>How far behind real time the mix runs; absorbs device delivery jitter.</summary>
+    private static readonly TimeSpan MixLatency = TimeSpan.FromMilliseconds(100);
+
+    private static readonly TimeSpan PumpInterval = TimeSpan.FromMilliseconds(20);
+
     private readonly ILogger<WasapiAudioCaptureService> _logger;
     private readonly object _sync = new();
+
     private WasapiLoopbackCapture? _systemLoopback;
     private WasapiCapture? _micCapture;
+    private SourcePipeline? _systemPipeline;
+    private SourcePipeline? _micPipeline;
+    private ClockedAudioMixer? _mixer;
+    private Timer? _pumpTimer;
+
     private float _micGain = 0.85f;
     private float _sysGain = 0.90f;
-
-    private DateTime _captureStartUtc;
-    private byte[]? _latestMicBuffer;
-    private int _latestMicBytes;
-    private WaveFormat? _latestMicFormat;
+    private bool _disposed;
 
     public event EventHandler<AudioDataEventArgs>? AudioDataAvailable;
+
     public bool IsCapturing { get; private set; }
 
     public WasapiAudioCaptureService(ILogger<WasapiAudioCaptureService> logger)
     {
-        _logger = logger;
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
     public Task<IReadOnlyList<AudioDeviceInfo>> GetMicrophonesAsync(CancellationToken ct = default)
@@ -44,7 +65,7 @@ public sealed class WasapiAudioCaptureService : IAudioCaptureService
             string? defaultEndpointId = null;
             try
             {
-                using var defaultEndpoint = enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Communications);
+                using var defaultEndpoint = enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Console);
                 defaultEndpointId = defaultEndpoint.ID;
             }
             catch (Exception ex)
@@ -62,7 +83,7 @@ public sealed class WasapiAudioCaptureService : IAudioCaptureService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Could not enumerate native WASAPI audio devices in non-Windows environment or audio service unavailable.");
+            _logger.LogWarning(ex, "Could not enumerate WASAPI capture devices.");
         }
 
         return Task.FromResult<IReadOnlyList<AudioDeviceInfo>>(devices);
@@ -71,6 +92,7 @@ public sealed class WasapiAudioCaptureService : IAudioCaptureService
     public Task StartAsync(bool captureMic, string? micId, float micVol, bool captureSystem, float sysVol, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
+        ObjectDisposedException.ThrowIf(_disposed, this);
 
         _micGain = Math.Clamp(micVol, 0f, 1f);
         _sysGain = Math.Clamp(sysVol, 0f, 1f);
@@ -82,200 +104,313 @@ public sealed class WasapiAudioCaptureService : IAudioCaptureService
             return Task.CompletedTask;
         }
 
-        _captureStartUtc = DateTime.UtcNow;
-        _latestMicBuffer = null;
-        _latestMicBytes = 0;
-        _latestMicFormat = null;
+        // Release anything a previous session left behind before opening the devices again.
+        StopAsync(CancellationToken.None).GetAwaiter().GetResult();
 
-        var started = false;
         try
         {
+            lock (_sync)
+            {
+                _mixer = new ClockedAudioMixer(
+                    SystemClock.Now,
+                    MixLatency,
+                    maxQueued: TimeSpan.FromMilliseconds(500),
+                    maxBlock: TimeSpan.FromSeconds(1));
+            }
+
             if (captureSystem)
             {
-                using var enumerator = new MMDeviceEnumerator();
-                MMDevice? renderDevice = null;
-                try
-                {
-                    renderDevice = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogWarning(ex, "No default render endpoint available for system (loopback) capture.");
-                }
-
-                if (renderDevice is not null)
-                {
-                    _systemLoopback = new WasapiLoopbackCapture(renderDevice);
-                    _systemLoopback.DataAvailable += OnSystemDataAvailable;
-                    _systemLoopback.RecordingStopped += OnRecordingStopped;
-                    _systemLoopback.StartRecording();
-                    started = true;
-                    _logger.LogInformation("WASAPI loopback capture started on {Device}.", renderDevice.FriendlyName);
-                }
+                StartSystemLoopback();
             }
 
             if (captureMic)
             {
-                using var enumerator = new MMDeviceEnumerator();
-                MMDevice? micDevice = null;
-                if (!string.IsNullOrWhiteSpace(micId))
-                {
-                    try
-                    {
-                        micDevice = enumerator.GetDevice(micId);
-                    }
-                    catch (Exception ex)
-                    {
-                        _logger.LogWarning(ex, "Requested microphone {MicId} could not be opened; falling back to default.", micId);
-                    }
-                }
-
-                if (micDevice is null)
-                {
-                    try
-                    {
-                        micDevice = enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Communications);
-                    }
-                    catch (Exception ex)
-                    {
-                        _logger.LogWarning(ex, "No default capture endpoint available for microphone capture.");
-                    }
-                }
-
-                if (micDevice is not null)
-                {
-                    _micCapture = new WasapiCapture(micDevice);
-                    _micCapture.DataAvailable += OnMicDataAvailable;
-                    _micCapture.RecordingStopped += OnRecordingStopped;
-                    _micCapture.StartRecording();
-                    started = true;
-                    _logger.LogInformation("WASAPI microphone capture started on {Device}.", micDevice.FriendlyName);
-                }
+                StartMicrophone(micId);
             }
 
-            IsCapturing = started;
-            if (!started)
+            if (_systemLoopback is null && _micCapture is null)
             {
-                _logger.LogWarning("WASAPI audio capture could not start any source; capture remains idle.");
+                // The user asked for audio and no device could deliver it: fail loudly instead of producing a
+                // recording that silently lacks the requested sound.
+                throw new AudioCaptureException("None of the requested audio sources could be opened.");
             }
+
+            _pumpTimer = new Timer(static state => ((WasapiAudioCaptureService)state!).Pump(), this, PumpInterval, PumpInterval);
+            IsCapturing = true;
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to start WASAPI audio capture.");
-            try { StopAsync().GetAwaiter().GetResult(); } catch { /* best effort */ }
+            try
+            {
+                StopAsync(CancellationToken.None).GetAwaiter().GetResult();
+            }
+            catch (Exception stopEx)
+            {
+                _logger.LogWarning(stopEx, "Audio cleanup after a failed start also failed.");
+            }
+
+            if (ex is AudioCaptureException)
+            {
+                throw;
+            }
+
             throw new AudioCaptureException("WASAPI audio capture failed to start.", ex);
         }
 
         return Task.CompletedTask;
     }
 
+    private void StartSystemLoopback()
+    {
+        using var enumerator = new MMDeviceEnumerator();
+        MMDevice renderDevice;
+        try
+        {
+            renderDevice = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "No default render endpoint is available for system (loopback) capture.");
+            return;
+        }
+
+        var capture = new WasapiLoopbackCapture(renderDevice);
+        var pipeline = CreatePipeline(capture.WaveFormat, _sysGain);
+        lock (_sync)
+        {
+            _systemPipeline = pipeline;
+        }
+
+        capture.DataAvailable += OnSystemDataAvailable;
+        capture.RecordingStopped += OnRecordingStopped;
+        _systemLoopback = capture;
+        capture.StartRecording();
+        _logger.LogInformation(
+            "WASAPI loopback capture started on {Device} ({Format}).",
+            renderDevice.FriendlyName,
+            capture.WaveFormat);
+    }
+
+    private void StartMicrophone(string? micId)
+    {
+        using var enumerator = new MMDeviceEnumerator();
+        MMDevice? micDevice = null;
+        if (!string.IsNullOrWhiteSpace(micId))
+        {
+            try
+            {
+                micDevice = enumerator.GetDevice(micId);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Requested microphone {MicId} could not be opened; falling back to the default microphone.", micId);
+            }
+        }
+
+        if (micDevice is null)
+        {
+            try
+            {
+                micDevice = enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Console);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "No default capture endpoint is available for microphone capture.");
+                return;
+            }
+        }
+
+        var capture = new WasapiCapture(micDevice);
+        var pipeline = CreatePipeline(capture.WaveFormat, _micGain);
+        lock (_sync)
+        {
+            _micPipeline = pipeline;
+        }
+
+        capture.DataAvailable += OnMicDataAvailable;
+        capture.RecordingStopped += OnRecordingStopped;
+        _micCapture = capture;
+        capture.StartRecording();
+        _logger.LogInformation(
+            "WASAPI microphone capture started on {Device} ({Format}).",
+            micDevice.FriendlyName,
+            capture.WaveFormat);
+    }
+
+    private SourcePipeline CreatePipeline(WaveFormat waveFormat, float gain)
+    {
+        var format = Describe(waveFormat);
+        var resampler = new StereoLinearResampler(format.SampleRate, AudioDataEventArgs.SampleRate);
+        int index;
+        lock (_sync)
+        {
+            index = _mixer!.AddSource(gain);
+        }
+
+        return new SourcePipeline(index, format, resampler);
+    }
+
+    /// <summary>Maps an NAudio wave format (including WAVE_FORMAT_EXTENSIBLE) to the converter's description.</summary>
+    internal static SourceAudioFormat Describe(WaveFormat waveFormat)
+    {
+        var isFloat = waveFormat.Encoding == WaveFormatEncoding.IeeeFloat
+            || (waveFormat is WaveFormatExtensible extensible && extensible.SubFormat == IeeeFloatSubFormat);
+
+        return new SourceAudioFormat(waveFormat.SampleRate, waveFormat.Channels, waveFormat.BitsPerSample, isFloat);
+    }
+
     public void UpdateVolumes(float micVol, float sysVol)
     {
         _micGain = Math.Clamp(micVol, 0f, 1f);
         _sysGain = Math.Clamp(sysVol, 0f, 1f);
+
+        lock (_sync)
+        {
+            if (_mixer is null)
+            {
+                return;
+            }
+
+            if (_micPipeline is not null)
+            {
+                _mixer.SetGain(_micPipeline.MixerIndex, _micGain);
+            }
+
+            if (_systemPipeline is not null)
+            {
+                _mixer.SetGain(_systemPipeline.MixerIndex, _sysGain);
+            }
+        }
     }
 
     public Task StopAsync(CancellationToken ct = default)
     {
         IsCapturing = false;
-        try
+
+        var timer = Interlocked.Exchange(ref _pumpTimer, null);
+        if (timer is not null)
         {
-            if (_systemLoopback is not null)
+            // Wait for an in-flight pump so no AudioDataAvailable is raised after StopAsync returns.
+            using var drained = new ManualResetEvent(false);
+            if (timer.Dispose(drained))
             {
-                _systemLoopback.DataAvailable -= OnSystemDataAvailable;
-                _systemLoopback.RecordingStopped -= OnRecordingStopped;
-                _systemLoopback.StopRecording();
+                drained.WaitOne(TimeSpan.FromSeconds(2));
             }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Error while stopping the WASAPI loopback capture client.");
         }
 
-        try
+        var loopback = Interlocked.Exchange(ref _systemLoopback, null);
+        if (loopback is not null)
         {
-            if (_micCapture is not null)
-            {
-                _micCapture.DataAvailable -= OnMicDataAvailable;
-                _micCapture.RecordingStopped -= OnRecordingStopped;
-                _micCapture.StopRecording();
-            }
+            StopDevice(loopback, OnSystemDataAvailable, "loopback");
         }
-        catch (Exception ex)
+
+        var mic = Interlocked.Exchange(ref _micCapture, null);
+        if (mic is not null)
         {
-            _logger.LogWarning(ex, "Error while stopping the WASAPI microphone capture client.");
+            StopDevice(mic, OnMicDataAvailable, "microphone");
+        }
+
+        lock (_sync)
+        {
+            _systemPipeline = null;
+            _micPipeline = null;
+            _mixer = null;
         }
 
         return Task.CompletedTask;
     }
 
-    private void OnSystemDataAvailable(object? sender, WaveInEventArgs e)
+    private void StopDevice(WasapiCapture capture, EventHandler<WaveInEventArgs> dataHandler, string name)
     {
-        if (e.BytesRecorded <= 0)
+        try
         {
-            return;
+            capture.DataAvailable -= dataHandler;
+            capture.RecordingStopped -= OnRecordingStopped;
+            capture.StopRecording();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Error while stopping the WASAPI {Name} capture client.", name);
         }
 
-        byte[] systemBuffer = new byte[e.BytesRecorded];
-        Buffer.BlockCopy(e.Buffer, 0, systemBuffer, 0, e.BytesRecorded);
-
-        ApplyGain(systemBuffer, _sysGain, _systemLoopback?.WaveFormat);
-
-        byte[]? micBuffer = null;
-        int micBytes = 0;
-        WaveFormat? micFormat = null;
-        lock (_sync)
+        try
         {
-            if (_latestMicBuffer is not null && _latestMicBytes > 0)
-            {
-                micBuffer = _latestMicBuffer;
-                micBytes = _latestMicBytes;
-                micFormat = _latestMicFormat;
-                _latestMicBuffer = null;
-                _latestMicBytes = 0;
-            }
+            capture.Dispose();
         }
-
-        // Best-effort mix of a recently captured microphone buffer into the system buffer. Only mixes when
-        // formats are compatible (same bits-per-sample and channel count); otherwise the mic buffer is dropped
-        // to avoid corrupting the output. True low-latency mixing is a Phase 3 follow-up.
-        if (micBuffer is not null && _systemLoopback?.WaveFormat is { } sysFormat && micFormat is not null
-            && micFormat.BitsPerSample == sysFormat.BitsPerSample
-            && micFormat.Channels == sysFormat.Channels
-            && micBytes == systemBuffer.Length)
+        catch (Exception ex)
         {
-            MixInto(systemBuffer, micBuffer, 1.0f, sysFormat);
+            _logger.LogWarning(ex, "Error while disposing the WASAPI {Name} capture client.", name);
         }
-
-        RaiseAudioData(systemBuffer, systemBuffer.Length, _systemLoopback?.WaveFormat);
     }
 
-    private void OnMicDataAvailable(object? sender, WaveInEventArgs e)
+    private void OnSystemDataAvailable(object? sender, WaveInEventArgs e) => Enqueue(_systemPipeline, e);
+
+    private void OnMicDataAvailable(object? sender, WaveInEventArgs e) => Enqueue(_micPipeline, e);
+
+    private void Enqueue(SourcePipeline? pipeline, WaveInEventArgs e)
     {
-        if (e.BytesRecorded <= 0)
+        if (pipeline is null || e.BytesRecorded <= 0)
         {
             return;
         }
 
-        // When no system loopback is active, forward microphone audio directly.
-        if (_systemLoopback is null)
+        try
         {
-            byte[] micBuffer = new byte[e.BytesRecorded];
-            Buffer.BlockCopy(e.Buffer, 0, micBuffer, 0, e.BytesRecorded);
-            ApplyGain(micBuffer, _micGain, _micCapture?.WaveFormat);
-            RaiseAudioData(micBuffer, micBuffer.Length, _micCapture?.WaveFormat);
-            return;
-        }
+            var frames = AudioSampleConverter.FrameCount(e.BytesRecorded, pipeline.Format);
+            if (frames == 0)
+            {
+                return;
+            }
 
-        // Otherwise stash the latest microphone buffer for mixing into the next system buffer.
-        byte[] stash = new byte[e.BytesRecorded];
-        Buffer.BlockCopy(e.Buffer, 0, stash, 0, e.BytesRecorded);
-        ApplyGain(stash, _micGain, _micCapture?.WaveFormat);
+            var stereo = new float[frames * 2];
+            AudioSampleConverter.ToStereoFloat(e.Buffer.AsSpan(0, e.BytesRecorded), pipeline.Format, stereo);
+
+            var resampled = new List<float>((int)(stereo.Length * 1.2) + 4);
+            pipeline.Resampler.Process(stereo, resampled);
+
+            lock (_sync)
+            {
+                // A buffer that arrives after StopAsync (or from a previous session) is ignored.
+                if (_mixer is not null && (ReferenceEquals(pipeline, _systemPipeline) || ReferenceEquals(pipeline, _micPipeline)))
+                {
+                    _mixer.Push(pipeline.MixerIndex, resampled);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            // A malformed buffer must never take the device callback thread down.
+            _logger.LogWarning(ex, "Dropped an audio buffer that could not be converted.");
+        }
+    }
+
+    private void Pump()
+    {
+        MixedAudioBlock? block;
         lock (_sync)
         {
-            _latestMicBuffer = stash;
-            _latestMicBytes = stash.Length;
-            _latestMicFormat = _micCapture?.WaveFormat;
+            block = _mixer?.Pump(SystemClock.Now);
+        }
+
+        if (block is not { } mixed)
+        {
+            return;
+        }
+
+        var handler = AudioDataAvailable;
+        if (handler is null)
+        {
+            return;
+        }
+
+        try
+        {
+            handler(this, new AudioDataEventArgs(mixed.Buffer, mixed.Length, mixed.Timestamp));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "An AudioDataAvailable subscriber threw; the audio block was dropped.");
         }
     }
 
@@ -283,100 +418,13 @@ public sealed class WasapiAudioCaptureService : IAudioCaptureService
     {
         if (e.Exception is not null)
         {
-            _logger.LogError(e.Exception, "WASAPI capture stopped with an error.");
+            _logger.LogError(e.Exception, "WASAPI capture stopped with an error (device removed or format changed).");
         }
         else
         {
             _logger.LogInformation("WASAPI capture stopped.");
         }
     }
-
-    private void RaiseAudioData(byte[] buffer, int bytesRecorded, WaveFormat? format)
-    {
-        var handler = AudioDataAvailable;
-        if (handler is null)
-        {
-            return;
-        }
-
-        var elapsed = DateTime.UtcNow - _captureStartUtc;
-        handler(this, new AudioDataEventArgs(buffer, bytesRecorded, elapsed));
-    }
-
-    private static void ApplyGain(byte[] buffer, float gain, WaveFormat? format)
-    {
-        if (format is null || Math.Abs(gain - 1f) < 0.0001f)
-        {
-            return;
-        }
-
-        try
-        {
-            if (format.Encoding == WaveFormatEncoding.IeeeFloat && format.BitsPerSample == 32)
-            {
-                for (int i = 0; i + 3 < buffer.Length; i += 4)
-                {
-                    float sample = BitConverter.ToSingle(buffer, i);
-                    sample *= gain;
-                    if (sample > 1f) sample = 1f;
-                    if (sample < -1f) sample = -1f;
-                    Buffer.BlockCopy(BitConverter.GetBytes(sample), 0, buffer, i, 4);
-                }
-            }
-            else if (format.BitsPerSample == 16)
-            {
-                for (int i = 0; i + 1 < buffer.Length; i += 2)
-                {
-                    short sample = BitConverter.ToInt16(buffer, i);
-                    int scaled = (int)(sample * gain);
-                    if (scaled > short.MaxValue) scaled = short.MaxValue;
-                    if (scaled < short.MinValue) scaled = short.MinValue;
-                    Buffer.BlockCopy(BitConverter.GetBytes((short)scaled), 0, buffer, i, 2);
-                }
-            }
-        }
-        catch
-        {
-            // Gain application must never take the capture callback down.
-        }
-    }
-
-    private static void MixInto(byte[] systemBuffer, byte[] micBuffer, float micGainRatio, WaveFormat format)
-    {
-        try
-        {
-            if (format.Encoding == WaveFormatEncoding.IeeeFloat && format.BitsPerSample == 32)
-            {
-                for (int i = 0; i + 3 < systemBuffer.Length && i + 3 < micBuffer.Length; i += 4)
-                {
-                    float s = BitConverter.ToSingle(systemBuffer, i);
-                    float m = BitConverter.ToSingle(micBuffer, i) * micGainRatio;
-                    float mixed = s + m;
-                    if (mixed > 1f) mixed = 1f;
-                    if (mixed < -1f) mixed = -1f;
-                    Buffer.BlockCopy(BitConverter.GetBytes(mixed), 0, systemBuffer, i, 4);
-                }
-            }
-            else if (format.BitsPerSample == 16)
-            {
-                for (int i = 0; i + 1 < systemBuffer.Length && i + 1 < micBuffer.Length; i += 2)
-                {
-                    short s = BitConverter.ToInt16(systemBuffer, i);
-                    short m = BitConverter.ToInt16(micBuffer, i);
-                    int mixed = s + (int)(m * micGainRatio);
-                    if (mixed > short.MaxValue) mixed = short.MaxValue;
-                    if (mixed < short.MinValue) mixed = short.MinValue;
-                    Buffer.BlockCopy(BitConverter.GetBytes((short)mixed), 0, systemBuffer, i, 2);
-                }
-            }
-        }
-        catch
-        {
-            // Mixing must never take the capture callback down.
-        }
-    }
-
-    private bool _disposed;
 
     public void Dispose()
     {
@@ -386,15 +434,15 @@ public sealed class WasapiAudioCaptureService : IAudioCaptureService
         }
 
         _disposed = true;
-        try { StopAsync().GetAwaiter().GetResult(); } catch { /* best effort */ }
-
-        lock (_sync)
+        try
         {
-            _systemLoopback?.Dispose();
-            _micCapture?.Dispose();
-            _systemLoopback = null;
-            _micCapture = null;
-            _latestMicBuffer = null;
+            StopAsync(CancellationToken.None).GetAwaiter().GetResult();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "WASAPI audio capture disposal failed.");
         }
     }
+
+    private sealed record SourcePipeline(int MixerIndex, SourceAudioFormat Format, StereoLinearResampler Resampler);
 }
