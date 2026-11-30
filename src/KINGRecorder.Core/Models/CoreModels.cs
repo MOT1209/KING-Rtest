@@ -80,6 +80,9 @@ public record RecordingOptions(
     /// </summary>
     public bool UseGpuEncoding { get; init; }
 
+    /// <summary>Keeps the KING RECORDER windows out of recordings and screenshots.</summary>
+    public bool HideAppFromCapture { get; init; } = true;
+
     /// <summary>Draws a fading ring at each mouse click in the recording.</summary>
     public bool HighlightClicks { get; init; }
 

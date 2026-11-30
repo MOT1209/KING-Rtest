@@ -4,7 +4,7 @@
 **Target Platform:** Windows 11 (Build 22621+) / Windows 10 (Build 22621+), x64
 **Architecture:** Native Windows Desktop (WinUI 3 + Windows App SDK 1.5 + .NET 10)
 **Design Identity:** Premium KING (charcoal black, gold, recording red)
-**Engineering phase:** 5 — feature complete for the MVP, **awaiting a manual recording check on Windows**
+**Engineering phase:** 6 — usability, diagnostics and installer, **awaiting a manual recording check on Windows**
 
 > **Honest status (Phase 5):** recording (display, window, custom area), system + microphone audio, pause/resume,
 > screenshots, webcam picture-in-picture, click highlighting, the setup screen, the library, global hotkeys and the
@@ -30,6 +30,16 @@
 | Mouse click highlighting (fading rings, left/right colours) | Implemented; drawing unit tested; **needs a manual check** |
 | Setup screen, recordings library (open / show in folder / delete), countdown, global hotkeys | Implemented; view models and library unit tested |
 | English / Arabic UI with right-to-left layout | Implemented; translations unit tested |
+| Drag-to-select area on a frozen screen image, folder picker | Implemented; **needs a manual check** |
+| Mini toolbar while recording, notification-area icon, app hidden from its own recordings | Implemented; **needs a manual check** |
+| Daily log files (`%LocalAppData%\KINGRecorder\logs`), crash logging, "Open logs folder" | Implemented; logger unit tested |
+| Installer (Inno Setup) and portable zip, self-contained, built by CI; GitHub Release on `v*` tags | Implemented in CI; not code-signed |
+
+### Installing
+
+Download `KINGRecorder-Setup-<version>-x64.exe` (or the portable zip) from the `kingrecorder-installer` artifact of
+a CI run, or from the GitHub Release of a `v*` tag. The build is self-contained (no .NET or Windows App Runtime
+needed). It is **not code-signed**, so Windows SmartScreen shows a warning on first run ("More info" → "Run anyway").
 
 ### Hotkeys
 
@@ -121,6 +131,7 @@ enabled.
 
 ## 4. Documentation index
 
+- [Phase 6 Report](docs/PHASE_6_REPORT.md) — logs, area selection, mini toolbar, tray, installer.
 - [Phase 5 Report](docs/PHASE_5_REPORT.md) — remaining features, the Vortice migration and what still needs a manual check.
 - [Phase 4.1 Report](docs/PHASE_4_1_REPORT.md) — review findings and the first end-to-end MP4 pipeline.
 - [Phase 0.2.1 Report](docs/PHASE_0_2_1_REPORT.md) — lifecycle, UI-threading and shutdown repairs with evidence.

@@ -31,6 +31,12 @@ public sealed partial class LocalizedStrings : ObservableObject
         ["WindowLabel"] = "Window",
         ["AreaLabel"] = "Area (X, Y, width, height in DIPs)",
         ["RefreshSources"] = "Refresh",
+        ["SelectArea"] = "Select area on screen…",
+        ["Browse"] = "Browse…",
+        ["HideAppFromCapture"] = "Hide KING RECORDER from recordings",
+        ["SelectAreaHint"] = "Drag to select the area • Right-click or Esc to cancel",
+        ["ShowWindow"] = "Show KING RECORDER",
+        ["Exit"] = "Exit",
         ["AudioHeader"] = "Audio",
         ["SystemAudio"] = "System audio",
         ["Microphone"] = "Microphone",
@@ -58,6 +64,8 @@ public sealed partial class LocalizedStrings : ObservableObject
         ["ShowInFolder"] = "Show in folder",
         ["Delete"] = "Delete",
         ["Refresh"] = "Refresh",
+        ["OpenLogs"] = "Open logs folder",
+        ["OpenOutputFolder"] = "Open recordings folder",
         ["EmptyLibrary"] = "No recordings yet. Record something and it will appear here.",
         ["LanguageLabel"] = "Language",
         ["StatusIdle"] = "Ready",
@@ -96,6 +104,12 @@ public sealed partial class LocalizedStrings : ObservableObject
         ["WindowLabel"] = "النافذة",
         ["AreaLabel"] = "المنطقة (X، Y، العرض، الارتفاع)",
         ["RefreshSources"] = "تحديث",
+        ["SelectArea"] = "تحديد المنطقة على الشاشة…",
+        ["Browse"] = "استعراض…",
+        ["HideAppFromCapture"] = "إخفاء KING RECORDER من التسجيلات",
+        ["SelectAreaHint"] = "اسحب لتحديد المنطقة • زر الفأرة الأيمن أو Esc للإلغاء",
+        ["ShowWindow"] = "إظهار KING RECORDER",
+        ["Exit"] = "خروج",
         ["AudioHeader"] = "الصوت",
         ["SystemAudio"] = "صوت النظام",
         ["Microphone"] = "الميكروفون",
@@ -123,6 +137,8 @@ public sealed partial class LocalizedStrings : ObservableObject
         ["ShowInFolder"] = "عرض في المجلد",
         ["Delete"] = "حذف",
         ["Refresh"] = "تحديث",
+        ["OpenLogs"] = "فتح مجلد السجلات",
+        ["OpenOutputFolder"] = "فتح مجلد التسجيلات",
         ["EmptyLibrary"] = "لا توجد تسجيلات بعد. سجّل شيئاً وسيظهر هنا.",
         ["LanguageLabel"] = "اللغة",
         ["StatusIdle"] = "جاهز",
@@ -219,6 +235,18 @@ public sealed partial class LocalizedStrings : ObservableObject
 
     public string RefreshSources => Get(nameof(RefreshSources));
 
+    public string SelectArea => Get(nameof(SelectArea));
+
+    public string Browse => Get(nameof(Browse));
+
+    public string HideAppFromCapture => Get(nameof(HideAppFromCapture));
+
+    public string SelectAreaHint => Get(nameof(SelectAreaHint));
+
+    public string ShowWindow => Get(nameof(ShowWindow));
+
+    public string Exit => Get(nameof(Exit));
+
     public string AudioHeader => Get(nameof(AudioHeader));
 
     public string SystemAudio => Get(nameof(SystemAudio));
@@ -272,6 +300,10 @@ public sealed partial class LocalizedStrings : ObservableObject
     public string Delete => Get(nameof(Delete));
 
     public string Refresh => Get(nameof(Refresh));
+
+    public string OpenLogs => Get(nameof(OpenLogs));
+
+    public string OpenOutputFolder => Get(nameof(OpenOutputFolder));
 
     public string EmptyLibrary => Get(nameof(EmptyLibrary));
 

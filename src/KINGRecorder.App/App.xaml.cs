@@ -13,6 +13,13 @@ public partial class App : Application
     public App()
     {
         this.InitializeComponent();
+
+        // XAML exceptions are logged; the app keeps running when the failure was in an event handler.
+        UnhandledException += (_, e) =>
+        {
+            Program.Services.GetService<ILogger<App>>()?.LogError(e.Exception, "Unhandled UI exception: {Message}", e.Message);
+            e.Handled = true;
+        };
     }
 
     protected override async void OnLaunched(LaunchActivatedEventArgs args)
@@ -23,7 +30,13 @@ public partial class App : Application
         // The setup and library screens work on the same MainViewModel instance as the window.
         var setup = ActivatorUtilities.CreateInstance<RecordingSetupViewModel>(services, viewModel);
         var library = ActivatorUtilities.CreateInstance<LibraryViewModel>(services, viewModel);
-        var window = new MainWindow(viewModel, setup, library, services.GetRequiredService<ILogger<MainWindow>>());
+        var window = new MainWindow(
+            viewModel,
+            setup,
+            library,
+            services.GetRequiredService<Services.AreaSelector>(),
+            services.GetRequiredService<ILogger<MainWindow>>());
+        services.GetRequiredService<Services.WindowHost>().MainWindow = window;
 
         // The low-level mouse hook needs the UI thread's message loop.
         var mouseHook = services.GetRequiredService<Services.LowLevelMouseHook>();
