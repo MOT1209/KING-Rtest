@@ -95,6 +95,40 @@ public sealed class Direct3D11CaptureEngine : IScreenCaptureService, IAsyncDispo
     /// Calculates DPI scale factor from raw DPI value.
     /// Baseline 96 DPI is 1.0 (100% scaling).
     /// </summary>
+    /// <summary>
+    /// The visible bounds (DWM extended frame, physical pixels) of a window right now; false when the window is gone
+    /// or the query is unavailable.
+    /// </summary>
+    public static bool TryGetVisibleWindowBounds(IntPtr hwnd, out Rectangle bounds)
+    {
+        bounds = Rectangle.Empty;
+        if (hwnd == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        try
+        {
+            if (DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, out RECT visible, Marshal.SizeOf<RECT>()) != 0
+                || visible.Right <= visible.Left
+                || visible.Bottom <= visible.Top)
+            {
+                return false;
+            }
+
+            bounds = new Rectangle(visible.Left, visible.Top, visible.Right - visible.Left, visible.Bottom - visible.Top);
+            return true;
+        }
+        catch (DllNotFoundException)
+        {
+            return false;
+        }
+        catch (EntryPointNotFoundException)
+        {
+            return false;
+        }
+    }
+
     public static double CalculateDpiScale(uint dpi)
     {
         if (dpi == 0)

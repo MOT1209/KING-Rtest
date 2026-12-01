@@ -99,6 +99,25 @@ public interface IMouseClickSource
     IReadOnlyList<MouseClick> ClicksSince(TimeSpan since);
 }
 
+/// <summary>Edits finished recordings: trimming and GIF export.</summary>
+public interface IMediaEditor
+{
+    /// <summary>
+    /// Copies <paramref name="start"/>..<paramref name="end"/> of an MP4 into a new file without re-encoding. The cut
+    /// starts at the key frame at or before <paramref name="start"/>. Returns the new file's path.
+    /// </summary>
+    Task<string> TrimAsync(string sourcePath, TimeSpan start, TimeSpan end, CancellationToken ct = default);
+
+    /// <summary>Renders <paramref name="start"/>..<paramref name="end"/> of an MP4 as an animated GIF. Returns its path.</summary>
+    Task<string> ExportGifAsync(string sourcePath, TimeSpan start, TimeSpan end, GifExportSettings settings, CancellationToken ct = default);
+}
+
+/// <summary>GIF export options.</summary>
+/// <param name="MaxWidth">Frames wider than this are scaled down (aspect kept).</param>
+/// <param name="FramesPerSecond">GIF frame rate.</param>
+/// <param name="MaxDurationSeconds">Longest clip that is exported; longer ranges are cut.</param>
+public sealed record GifExportSettings(int MaxWidth = 640, int FramesPerSecond = 10, double MaxDurationSeconds = 30);
+
 public interface IEncoderService : IDisposable
 {
     /// <summary>

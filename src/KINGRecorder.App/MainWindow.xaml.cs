@@ -39,6 +39,7 @@ public sealed partial class MainWindow : Window
         var appWindow = WindowHost.AppWindowOf(this);
         appWindow.Title = "KING RECORDER — Professional Screen Recording Studio";
         appWindow.Resize(new Windows.Graphics.SizeInt32(1280, 860));
+        WindowHost.ApplyIcon(this);
 
         // Language: text, right-to-left layout and the texts used outside XAML.
         ApplyLanguage();
@@ -46,9 +47,7 @@ public sealed partial class MainWindow : Window
 
         // System-wide hotkeys: they work while the recorded application has focus.
         _hotkeys = new GlobalHotkeys(_hwnd, logger);
-        _hotkeys.RegisterCtrlShift('R', () => ViewModel.ToggleRecordingCommand.Execute(null));
-        _hotkeys.RegisterCtrlShift('P', () => ViewModel.TogglePauseCommand.Execute(null));
-        _hotkeys.RegisterCtrlShift('S', () => ViewModel.CaptureScreenshotCommand.Execute(null));
+        RegisterHotkeys();
 
         _tray = new TrayIcon(_hwnd, "KING RECORDER", logger) { LeftClick = ShowMainWindow };
         UpdateTrayMenu();
@@ -68,6 +67,10 @@ public sealed partial class MainWindow : Window
             _tray.Dispose();
         };
     }
+
+    /// <summary>x:Bind function for library thumbnails (a file path to an image source).</summary>
+    public static Microsoft.UI.Xaml.Media.ImageSource? ToImage(string? path) =>
+        string.IsNullOrEmpty(path) ? null : new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(path));
 
     private void OnStringsChanged(object? sender, PropertyChangedEventArgs e) => ApplyLanguage();
 
@@ -104,6 +107,7 @@ public sealed partial class MainWindow : Window
                 break;
             case nameof(MainViewModel.CurrentOptions):
                 ApplyCaptureExclusion();
+                RegisterHotkeys();
                 break;
         }
     }
@@ -142,6 +146,37 @@ public sealed partial class MainWindow : Window
         }
 
         Activate();
+    }
+
+    private string? _registeredHotkeys;
+
+    /// <summary>(Re)registers the configured shortcuts when they changed.</summary>
+    private void RegisterHotkeys()
+    {
+        var options = ViewModel.CurrentOptions;
+        var key = $"{options.HotkeyRecord}|{options.HotkeyPause}|{options.HotkeyScreenshot}";
+        if (key == _registeredHotkeys)
+        {
+            return;
+        }
+
+        _registeredHotkeys = key;
+        _hotkeys.UnregisterAll();
+        Register(options.HotkeyRecord, () => ViewModel.ToggleRecordingCommand.Execute(null));
+        Register(options.HotkeyPause, () => ViewModel.TogglePauseCommand.Execute(null));
+        Register(options.HotkeyScreenshot, () => ViewModel.CaptureScreenshotCommand.Execute(null));
+
+        void Register(string text, Action action)
+        {
+            if (KINGRecorder.Core.Input.HotkeyGesture.TryParse(text, out var gesture, out var error))
+            {
+                _hotkeys.Register(gesture, action);
+            }
+            else
+            {
+                _logger.LogWarning("Ignoring the shortcut '{Text}': {Error}", text, error);
+            }
+        }
     }
 
     private void ApplyCaptureExclusion()

@@ -5,6 +5,7 @@
     <TargetPlatformMinVersion>10.0.22621.0</TargetPlatformMinVersion>
     <RootNamespace>KINGRecorder.App</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\KingRecorder.ico</ApplicationIcon>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWinUI>true</UseWinUI>
@@ -13,6 +14,11 @@
     <!-- The composition root in Program.cs owns Main, so the XAML generated entry point must stay out of the build. -->
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Content Include="Assets\KingRecorder.ico" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\KingRecorder.png" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\KINGRecorder.Core\KINGRecorder.Core.csproj" />

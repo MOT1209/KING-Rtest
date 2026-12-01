@@ -22,6 +22,7 @@ AppPublisher=KING Studio
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 UninstallDisplayIcon={app}\{#AppExe}
+SetupIconFile=..\src\KINGRecorder.App\Assets\KingRecorder.ico
 OutputDir={#OutputDir}
 OutputBaseFilename=KINGRecorder-Setup-{#AppVersion}-x64
 Compression=lzma2/max

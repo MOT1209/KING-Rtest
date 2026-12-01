@@ -5,6 +5,7 @@
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:vm="using:KINGRecorder.Presentation.ViewModels"
+    xmlns:local="using:KINGRecorder.App"
     mc:Ignorable="d"
     Title="KING RECORDER">
 
@@ -115,6 +116,12 @@
                             </ComboBox>
                             <Slider Header="{x:Bind ViewModel.Strings.WebcamSize, Mode=OneWay}" Minimum="10" Maximum="50" Value="{x:Bind Setup.WebcamSize, Mode=TwoWay}" IsEnabled="{x:Bind Setup.WebcamEnabled, Mode=OneWay}"/>
 
+                            <TextBlock Text="{x:Bind ViewModel.Strings.HotkeysHeader, Mode=OneWay}" Style="{StaticResource SubtitleTextBlockStyle}" Foreground="{StaticResource KingGold}" Margin="0,8,0,0"/>
+                            <TextBox Header="{x:Bind ViewModel.Strings.HotkeyRecord, Mode=OneWay}" Text="{x:Bind Setup.HotkeyRecord, Mode=TwoWay}"/>
+                            <TextBox Header="{x:Bind ViewModel.Strings.HotkeyPause, Mode=OneWay}" Text="{x:Bind Setup.HotkeyPause, Mode=TwoWay}"/>
+                            <TextBox Header="{x:Bind ViewModel.Strings.HotkeyScreenshot, Mode=OneWay}" Text="{x:Bind Setup.HotkeyScreenshot, Mode=TwoWay}"/>
+                            <TextBlock Text="{x:Bind Setup.HotkeyError, Mode=OneWay}" Foreground="{StaticResource KingRecordingRed}" FontSize="12" TextWrapping="Wrap"/>
+
                             <ComboBox HorizontalAlignment="Stretch" Header="{x:Bind ViewModel.Strings.LanguageLabel, Mode=OneWay}" SelectedIndex="{x:Bind Setup.LanguageIndex, Mode=TwoWay}" Margin="0,8,0,0">
                                 <ComboBoxItem Content="English"/>
                                 <ComboBoxItem Content="العربية"/>
@@ -161,7 +168,7 @@
 
                         <TextBlock Text="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}" Foreground="{StaticResource KingRecordingRed}" FontSize="12" HorizontalAlignment="Center" TextWrapping="Wrap"/>
                         <TextBlock Text="{x:Bind ViewModel.LastSavedPath, Mode=OneWay}" Foreground="#9CA3AF" FontSize="12" HorizontalAlignment="Center" TextWrapping="Wrap"/>
-                        <TextBlock Text="{x:Bind ViewModel.Strings.HotkeysHint, Mode=OneWay}" Foreground="#6B7280" FontSize="11" HorizontalAlignment="Center" TextWrapping="Wrap"/>
+                        <TextBlock Text="{x:Bind Setup.HotkeysHint, Mode=OneWay}" Foreground="#6B7280" FontSize="11" HorizontalAlignment="Center" TextWrapping="Wrap"/>
                     </StackPanel>
                 </Grid>
             </PivotItem>
@@ -186,7 +193,10 @@
                         <ListView.ItemTemplate>
                             <DataTemplate x:DataType="vm:LibraryEntry">
                                 <StackPanel Orientation="Horizontal" Spacing="12" Padding="4,8">
-                                    <TextBlock Text="{x:Bind Kind}" FontSize="20" VerticalAlignment="Center"/>
+                                    <Grid Width="128" Height="72" Background="#15171E" CornerRadius="4">
+                                        <TextBlock Text="{x:Bind Kind}" FontSize="24" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        <Image Source="{x:Bind local:MainWindow.ToImage(ThumbnailPath), Mode=OneWay}" Stretch="UniformToFill"/>
+                                    </Grid>
                                     <StackPanel>
                                         <TextBlock Text="{x:Bind Title}" Foreground="White"/>
                                         <TextBlock Text="{x:Bind Details}" Foreground="#9CA3AF" FontSize="12"/>
@@ -197,7 +207,17 @@
                     </ListView>
                     <TextBlock Grid.Row="1" Text="{x:Bind ViewModel.Strings.EmptyLibrary, Mode=OneWay}" Foreground="#9CA3AF"
                                HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="{x:Bind Library.IsEmpty, Mode=OneWay}"/>
-                    <TextBlock Grid.Row="2" Text="{x:Bind Library.ErrorMessage, Mode=OneWay}" Foreground="{StaticResource KingRecordingRed}" TextWrapping="Wrap"/>
+                    <StackPanel Grid.Row="2" Spacing="6">
+                        <StackPanel Orientation="Horizontal" Spacing="8" Visibility="{x:Bind Library.IsVideoSelected, Mode=OneWay}">
+                            <NumberBox Header="{x:Bind ViewModel.Strings.RangeStart, Mode=OneWay}" Minimum="0" Maximum="{x:Bind Library.SelectedDuration, Mode=OneWay}" SmallChange="0.5" SpinButtonPlacementMode="Compact" Value="{x:Bind Library.RangeStart, Mode=TwoWay}" Width="130"/>
+                            <NumberBox Header="{x:Bind ViewModel.Strings.RangeEnd, Mode=OneWay}" Minimum="0" Maximum="{x:Bind Library.SelectedDuration, Mode=OneWay}" SmallChange="0.5" SpinButtonPlacementMode="Compact" Value="{x:Bind Library.RangeEnd, Mode=TwoWay}" Width="130"/>
+                            <Button VerticalAlignment="Bottom" Content="{x:Bind ViewModel.Strings.Trim, Mode=OneWay}" Command="{x:Bind Library.TrimCommand}"/>
+                            <Button VerticalAlignment="Bottom" Content="{x:Bind ViewModel.Strings.ExportGif, Mode=OneWay}" Command="{x:Bind Library.ExportGifCommand}"/>
+                            <ProgressRing VerticalAlignment="Bottom" IsActive="{x:Bind Library.IsBusy, Mode=OneWay}" Width="24" Height="24"/>
+                        </StackPanel>
+                        <TextBlock Text="{x:Bind ViewModel.Strings.EditHint, Mode=OneWay}" Foreground="#6B7280" FontSize="11" TextWrapping="Wrap" Visibility="{x:Bind Library.IsVideoSelected, Mode=OneWay}"/>
+                        <TextBlock Text="{x:Bind Library.ErrorMessage, Mode=OneWay}" Foreground="{StaticResource KingRecordingRed}" TextWrapping="Wrap"/>
+                    </StackPanel>
                 </Grid>
             </PivotItem>
         </Pivot>

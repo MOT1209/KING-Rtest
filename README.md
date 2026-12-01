@@ -4,7 +4,7 @@
 **Target Platform:** Windows 11 (Build 22621+) / Windows 10 (Build 22621+), x64
 **Architecture:** Native Windows Desktop (WinUI 3 + Windows App SDK 1.5 + .NET 10)
 **Design Identity:** Premium KING (charcoal black, gold, recording red)
-**Engineering phase:** 6 — usability, diagnostics and installer, **awaiting a manual recording check on Windows**
+**Engineering phase:** 7 — library editing, configurable shortcuts, app icon, **awaiting a manual recording check on Windows**
 
 > **Honest status (Phase 5):** recording (display, window, custom area), system + microphone audio, pause/resume,
 > screenshots, webcam picture-in-picture, click highlighting, the setup screen, the library, global hotkeys and the
@@ -34,6 +34,9 @@
 | Mini toolbar while recording, notification-area icon, app hidden from its own recordings | Implemented; **needs a manual check** |
 | Daily log files (`%LocalAppData%\KINGRecorder\logs`), crash logging, "Open logs folder" | Implemented; logger unit tested |
 | Installer (Inno Setup) and portable zip, self-contained, built by CI; GitHub Release on `v*` tags | Implemented in CI; not code-signed |
+| Library thumbnails, trim without re-encoding, animated GIF export | Implemented; GIF encoder and trim logic unit tested; **needs a manual check** |
+| Configurable global shortcuts | Implemented; parser unit tested |
+| App icon (window, taskbar, tray, installer) | Implemented |
 
 ### Installing
 
@@ -41,7 +44,7 @@ Download `KINGRecorder-Setup-<version>-x64.exe` (or the portable zip) from the `
 a CI run, or from the GitHub Release of a `v*` tag. The build is self-contained (no .NET or Windows App Runtime
 needed). It is **not code-signed**, so Windows SmartScreen shows a warning on first run ("More info" → "Run anyway").
 
-### Hotkeys
+### Hotkeys (defaults, configurable in the setup panel)
 
 | Keys | Action |
 |---|---|
@@ -91,7 +94,6 @@ KINGRecorder.sln
 │   ├── FINAL_ENGINEERING_AUDIT.md          # Earlier audit (see its Phase 0.2 correction note)
 │   └── PHASE_0_1*_REPORT.md
 ├── .github/workflows/windows-build.yml     # Windows CI (green on phase-0.2.1-lifecycle-hardening)
-└── prototype/                              # Preserved React prototype (not part of the product build)
 ```
 
 ---
@@ -131,6 +133,7 @@ enabled.
 
 ## 4. Documentation index
 
+- [Phase 7 Report](docs/PHASE_7_REPORT.md) — thumbnails, trim, GIF, shortcuts, icon.
 - [Phase 6 Report](docs/PHASE_6_REPORT.md) — logs, area selection, mini toolbar, tray, installer.
 - [Phase 5 Report](docs/PHASE_5_REPORT.md) — remaining features, the Vortice migration and what still needs a manual check.
 - [Phase 4.1 Report](docs/PHASE_4_1_REPORT.md) — review findings and the first end-to-end MP4 pipeline.

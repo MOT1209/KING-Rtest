@@ -30,6 +30,7 @@ public sealed partial class MiniToolbarWindow : Window
         }
 
         appWindow.IsShownInSwitchers = false;
+        WindowHost.ApplyIcon(this);
 
         // Top centre of the primary display's work area.
         var area = DisplayArea.Primary.WorkArea;

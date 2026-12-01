@@ -59,10 +59,19 @@ public sealed partial class LocalizedStrings : ObservableObject
         ["Cancel"] = "Cancel",
         ["Screenshot"] = "Screenshot",
         ["LevelsLabel"] = "Levels",
-        ["HotkeysHint"] = "Ctrl+Shift+R start/stop • Ctrl+Shift+P pause • Ctrl+Shift+S screenshot",
+        ["HotkeysHintFormat"] = "{0} start/stop • {1} pause • {2} screenshot",
+        ["HotkeysHeader"] = "Shortcuts",
+        ["HotkeyRecord"] = "Start / stop",
+        ["HotkeyPause"] = "Pause / resume",
+        ["HotkeyScreenshot"] = "Screenshot",
         ["Open"] = "Open",
         ["ShowInFolder"] = "Show in folder",
         ["Delete"] = "Delete",
+        ["Trim"] = "Trim to new file",
+        ["ExportGif"] = "Export GIF",
+        ["RangeStart"] = "From (s)",
+        ["RangeEnd"] = "To (s)",
+        ["EditHint"] = "Trimming copies without re-encoding and starts at the nearest key frame. GIF: 640 px, 10 fps, up to 30 s.",
         ["Refresh"] = "Refresh",
         ["OpenLogs"] = "Open logs folder",
         ["OpenOutputFolder"] = "Open recordings folder",
@@ -132,10 +141,19 @@ public sealed partial class LocalizedStrings : ObservableObject
         ["Cancel"] = "إلغاء",
         ["Screenshot"] = "لقطة شاشة",
         ["LevelsLabel"] = "مستوى الصوت",
-        ["HotkeysHint"] = "Ctrl+Shift+R بدء/إيقاف • Ctrl+Shift+P إيقاف مؤقت • Ctrl+Shift+S لقطة",
+        ["HotkeysHintFormat"] = "{0} بدء/إيقاف • {1} إيقاف مؤقت • {2} لقطة",
+        ["HotkeysHeader"] = "الاختصارات",
+        ["HotkeyRecord"] = "بدء / إيقاف",
+        ["HotkeyPause"] = "إيقاف مؤقت / استئناف",
+        ["HotkeyScreenshot"] = "لقطة شاشة",
         ["Open"] = "فتح",
         ["ShowInFolder"] = "عرض في المجلد",
         ["Delete"] = "حذف",
+        ["Trim"] = "قص إلى ملف جديد",
+        ["ExportGif"] = "تصدير GIF",
+        ["RangeStart"] = "من (ث)",
+        ["RangeEnd"] = "إلى (ث)",
+        ["EditHint"] = "القص ينسخ بدون إعادة ترميز ويبدأ من أقرب إطار مفتاحي. GIF بعرض 640 و10 إطارات في الثانية وحتى 30 ثانية.",
         ["Refresh"] = "تحديث",
         ["OpenLogs"] = "فتح مجلد السجلات",
         ["OpenOutputFolder"] = "فتح مجلد التسجيلات",
@@ -291,13 +309,31 @@ public sealed partial class LocalizedStrings : ObservableObject
 
     public string LevelsLabel => Get(nameof(LevelsLabel));
 
-    public string HotkeysHint => Get(nameof(HotkeysHint));
+    public string HotkeysHintFormat => Get(nameof(HotkeysHintFormat));
+
+    public string HotkeysHeader => Get(nameof(HotkeysHeader));
+
+    public string HotkeyRecord => Get(nameof(HotkeyRecord));
+
+    public string HotkeyPause => Get(nameof(HotkeyPause));
+
+    public string HotkeyScreenshot => Get(nameof(HotkeyScreenshot));
 
     public string Open => Get(nameof(Open));
 
     public string ShowInFolder => Get(nameof(ShowInFolder));
 
     public string Delete => Get(nameof(Delete));
+
+    public string Trim => Get(nameof(Trim));
+
+    public string ExportGif => Get(nameof(ExportGif));
+
+    public string RangeStart => Get(nameof(RangeStart));
+
+    public string RangeEnd => Get(nameof(RangeEnd));
+
+    public string EditHint => Get(nameof(EditHint));
 
     public string Refresh => Get(nameof(Refresh));
 

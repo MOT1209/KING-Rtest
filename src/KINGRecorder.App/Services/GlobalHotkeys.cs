@@ -11,8 +11,6 @@ namespace KINGRecorder.App.Services;
 /// </summary>
 public sealed class GlobalHotkeys : IDisposable
 {
-    private const uint ModControl = 0x0002;
-    private const uint ModShift = 0x0004;
     private const uint ModNoRepeat = 0x4000;
     private const uint WmHotkey = 0x0312;
     private const nuint SubclassId = 0x4B494E47; // "KING"
@@ -22,6 +20,7 @@ public sealed class GlobalHotkeys : IDisposable
     private readonly Dictionary<int, Action> _actions = new();
     private readonly SubclassProc _subclassProc;
     private bool _disposed;
+    private int _nextId = 1;
 
     public GlobalHotkeys(IntPtr hwnd, ILogger logger)
     {
@@ -36,19 +35,30 @@ public sealed class GlobalHotkeys : IDisposable
         }
     }
 
-    /// <summary>Registers Ctrl+Shift+<paramref name="key"/>. Returns false when another application owns the combination.</summary>
-    public bool RegisterCtrlShift(char key, Action action)
+    /// <summary>Registers <paramref name="gesture"/>. Returns false when another application owns the combination.</summary>
+    public bool Register(KINGRecorder.Core.Input.HotkeyGesture gesture, Action action)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        var id = _actions.Count + 1;
-        if (!RegisterHotKey(_hwnd, id, ModControl | ModShift | ModNoRepeat, char.ToUpperInvariant(key)))
+        var id = _nextId++;
+        if (!RegisterHotKey(_hwnd, id, (uint)gesture.Modifiers | ModNoRepeat, gesture.VirtualKey))
         {
-            _logger.LogWarning("Ctrl+Shift+{Key} is already used by another application; the hotkey was not registered.", key);
+            _logger.LogWarning("{Gesture} is already used by another application; the hotkey was not registered.", gesture);
             return false;
         }
 
         _actions[id] = action;
         return true;
+    }
+
+    /// <summary>Releases every registered hotkey (before registering a changed set).</summary>
+    public void UnregisterAll()
+    {
+        foreach (var id in _actions.Keys)
+        {
+            UnregisterHotKey(_hwnd, id);
+        }
+
+        _actions.Clear();
     }
 
     private IntPtr OnWindowMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam, nuint id, nuint refData)

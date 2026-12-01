@@ -28,12 +28,18 @@ public sealed class TrayIcon : IDisposable
     private const uint TpmReturnCmd = 0x0100;
     private const uint TpmRightButton = 0x0002;
     private const nuint SubclassId = 0x4B545259; // "KTRY"
+    private const uint ImageIcon = 1;
+    private const uint LrLoadFromFile = 0x0010;
+    private const int SmCxSmIcon = 49;
+    private const int SmCySmIcon = 50;
 
     private readonly IntPtr _hwnd;
     private readonly ILogger _logger;
     private readonly SubclassProc _subclassProc;
     private readonly List<(string Text, Action Action)> _menu = new();
     private bool _added;
+    private readonly IntPtr _icon;
+    private readonly bool _ownsIcon;
 
     public TrayIcon(IntPtr hwnd, string tooltip, ILogger logger)
     {
@@ -41,6 +47,16 @@ public sealed class TrayIcon : IDisposable
         _logger = logger;
         _subclassProc = OnWindowMessage;
         SetWindowSubclass(_hwnd, _subclassProc, SubclassId, 0);
+
+        // The KING icon at the small-icon size; the generic application icon when the file is missing.
+        _icon = System.IO.File.Exists(WindowHost.IconPath)
+            ? LoadImage(IntPtr.Zero, WindowHost.IconPath, ImageIcon, GetSystemMetrics(SmCxSmIcon), GetSystemMetrics(SmCySmIcon), LrLoadFromFile)
+            : IntPtr.Zero;
+        _ownsIcon = _icon != IntPtr.Zero;
+        if (!_ownsIcon)
+        {
+            _icon = LoadIcon(IntPtr.Zero, new IntPtr(32512)); // IDI_APPLICATION
+        }
 
         var data = CreateData(NifMessage | NifIcon | NifTip);
         data.szTip = Truncate(tooltip, 127);
@@ -148,7 +164,7 @@ public sealed class TrayIcon : IDisposable
         uID = 1,
         uFlags = flags,
         uCallbackMessage = CallbackMessage,
-        hIcon = LoadIcon(IntPtr.Zero, new IntPtr(32512)), // IDI_APPLICATION
+        hIcon = _icon,
         szTip = string.Empty,
         szInfo = string.Empty,
         szInfoTitle = string.Empty,
@@ -166,6 +182,10 @@ public sealed class TrayIcon : IDisposable
         }
 
         RemoveWindowSubclass(_hwnd, _subclassProc, SubclassId);
+        if (_ownsIcon)
+        {
+            DestroyIcon(_icon);
+        }
     }
 
     private delegate IntPtr SubclassProc(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam, nuint id, nuint refData);
@@ -206,6 +226,16 @@ public sealed class TrayIcon : IDisposable
 
     [DllImport("user32.dll")]
     private static extern IntPtr LoadIcon(IntPtr hInstance, IntPtr lpIconName);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "LoadImageW", SetLastError = true)]
+    private static extern IntPtr LoadImage(IntPtr hInst, string name, uint type, int cx, int cy, uint fuLoad);
+
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int nIndex);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DestroyIcon(IntPtr hIcon);
 
     [DllImport("user32.dll")]
     private static extern IntPtr CreatePopupMenu();
