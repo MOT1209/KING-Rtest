@@ -66,6 +66,12 @@ public readonly record struct HotkeyGesture(HotkeyModifiers Modifiers, uint Virt
         }
 
         var parts = text.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (parts.Length == 0)
+        {
+            error = "The shortcut does not contain a key.";
+            return false;
+        }
+
         var modifiers = HotkeyModifiers.None;
         foreach (var part in parts[..^1])
         {

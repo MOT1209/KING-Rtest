@@ -62,10 +62,8 @@ public record RecordingOptions(
     float MicrophoneVolume,
     bool CaptureSystemAudio,
     float SystemAudioVolume,
-    VideoResolutionPreset Resolution,
     VideoFrameRate FrameRate,
     VideoQuality Quality,
-    HardwareAccelerationMode Acceleration,
     string OutputDirectory
 )
 {

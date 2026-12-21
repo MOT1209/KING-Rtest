@@ -222,7 +222,7 @@ public sealed partial class LibraryViewModel : ObservableObject
         }
 
         var index = SelectedIndex;
-        if (Run(() => _library.Delete(entry.Item)))
+        if (Run(() => _library.Delete(entry.Item, _main.CurrentOptions.OutputDirectory)))
         {
             Items.RemoveAt(index);
             IsEmpty = Items.Count == 0;

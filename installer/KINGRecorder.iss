@@ -29,8 +29,8 @@ Compression=lzma2/max
 SolidCompression=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-; Windows 10 22H2 / Windows 11 (Windows.Graphics.Capture by display/window id, capture exclusion).
-MinVersion=10.0.19045
+; Windows 11 22H2+ (the projects target Windows build 22621 APIs).
+MinVersion=10.0.22621
 WizardStyle=modern
 PrivilegesRequiredOverridesAllowed=dialog
 CloseApplications=yes

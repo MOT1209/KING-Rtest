@@ -1,4 +1,10 @@
-# KING RECORDER — Native Windows Migration Plan
+# KING RECORDER — Historical Native Windows Migration Plan
+
+> **Status: historical and superseded.** This plan was written for the initial browser-prototype migration and is not a
+> statement of current implementation status. The maintained platform minimum is Windows 11 build 22621 (x64); consult
+> [README](../README.md), [Architecture](ARCHITECTURE.md), and [Build Validation](BUILD_VALIDATION.md) for current facts.
+> Phase goals such as a shader-based overlay and measured frame-drop thresholds were not validation claims and still
+> require hardware evidence where relevant.
 
 ## 1. Architectural Evolution
 

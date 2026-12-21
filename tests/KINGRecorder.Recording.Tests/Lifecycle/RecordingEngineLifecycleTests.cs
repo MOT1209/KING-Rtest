@@ -229,7 +229,7 @@ public sealed class RecordingEngineLifecycleTests : IDisposable
         Assert.Equal(Path.GetFileName(item.FilePath), item.Filename);
         Assert.True(item.FileSizeBytes > 0);
         Assert.Equal(60, item.Fps);
-        Assert.Equal("P1080", item.Resolution);
+        Assert.Equal("2560x1440", item.Resolution);
         Assert.False(item.IsScreenshot);
         Assert.Equal(1, _capture.StopCount);
         Assert.Equal(1, _audio.StopCount);

@@ -1,152 +1,95 @@
-# KING RECORDER — Professional Native Windows Screen Recording Studio
+# KING RECORDER — Native Windows Screen Recorder
 
-**Version:** 1.0.0 MVP
-**Target Platform:** Windows 11 (Build 22621+) / Windows 10 (Build 22621+), x64
-**Architecture:** Native Windows Desktop (WinUI 3 + Windows App SDK 1.5 + .NET 10)
-**Design Identity:** Premium KING (charcoal black, gold, recording red)
-**Engineering phase:** 7 — library editing, configurable shortcuts, app icon, **awaiting a manual recording check on Windows**
+- **Version:** 1.0.0 MVP
+- **Minimum supported OS:** Windows 11 22H2 (build 22621), x64
+- **Stack:** WinUI 3, Windows App SDK 1.5, .NET 10, Direct3D 11, Windows Media Foundation
 
-> **Honest status (Phase 5):** recording (display, window, custom area), system + microphone audio, pause/resume,
-> screenshots, webcam picture-in-picture, click highlighting, the setup screen, the library, global hotkeys and the
-> English/Arabic (RTL) UI are implemented. Everything builds and the automated tests pass on Windows CI, but those
-> tests cover the logic, not the devices: capture, WASAPI, the camera and Media Foundation are only proven by
-> recording on a real Windows machine, and that check has **not** been done yet.
+> **Validation status:** the latest successful remote CI baseline is run [46636778178](https://github.com/MOT1209/KING-Rtest/actions/runs/46636778178)
+> on the parent commit. It does not validate this branch's uncommitted changes. A new Windows CI run is required;
+> hardware capture, WASAPI, camera, Media Foundation, installation, and performance also need physical-device checks.
+> See [Build Validation](docs/BUILD_VALIDATION.md).
 
----
-
-## 1. What exists today
+## What is implemented
 
 | Capability | Status |
 |---|---|
-| Solution (12 projects, .NET 10, x64, central package management, Vortice.Windows 3.8 for D3D11/DXGI/MF) | CI green |
-| Display and window enumeration (refresh rate, per-monitor DPI, cloaked windows filtered) | Implemented, unit tested |
-| Recording lifecycle (state machine, cancellation, recovery, coordinated shutdown, incomplete-output cleanup) | Implemented, unit tested |
-| Screen capture (Windows.Graphics.Capture): chosen display via `HMONITOR`, window, custom area, cursor on/off, resize, source-closed → auto stop | Implemented; geometry unit tested; **needs a manual check** |
-| Audio: WASAPI loopback + microphone, any device format → 48 kHz stereo (windowed-sinc resampler), clock-driven mixer, live levels, volume changes while recording | Implemented; DSP unit tested; **needs a manual check** |
-| Encoding: Media Foundation H.264 + AAC → MP4 at native size, quality-based bitrate, hardware MFTs; experimental zero-copy GPU mode with CPU fallback | Implemented; **needs a manual check** |
-| Pause / resume (paused interval removed from the file timeline) | Implemented, unit tested |
-| Screenshots (PNG, works during a recording) | Implemented; PNG writer unit tested |
-| Webcam picture-in-picture (camera choice, corner, circle/rounded, size, border) | Implemented; drawing unit tested; **needs a manual check** |
-| Mouse click highlighting (fading rings, left/right colours) | Implemented; drawing unit tested; **needs a manual check** |
-| Setup screen, recordings library (open / show in folder / delete), countdown, global hotkeys | Implemented; view models and library unit tested |
-| English / Arabic UI with right-to-left layout | Implemented; translations unit tested |
-| Drag-to-select area on a frozen screen image, folder picker | Implemented; **needs a manual check** |
-| Mini toolbar while recording, notification-area icon, app hidden from its own recordings | Implemented; **needs a manual check** |
-| Daily log files (`%LocalAppData%\KINGRecorder\logs`), crash logging, "Open logs folder" | Implemented; logger unit tested |
-| Installer (Inno Setup) and portable zip, self-contained, built by CI; GitHub Release on `v*` tags | Implemented in CI; not code-signed |
-| Library thumbnails, trim without re-encoding, animated GIF export | Implemented; GIF encoder and trim logic unit tested; **needs a manual check** |
-| Configurable global shortcuts | Implemented; parser unit tested |
-| App icon (window, taskbar, tray, installer) | Implemented |
+| Display, window, and custom-area capture via Windows.Graphics.Capture | Implemented; device validation required |
+| WASAPI loopback and microphone capture, mixing and resampling | Implemented; device validation required |
+| H.264/AAC MP4 encoding with Media Foundation | Implemented; device validation required |
+| Pause/resume timeline, cancellation and incomplete-output cleanup | Implemented; unit tested |
+| PNG screenshots, including during a recording | Implemented; unit tested |
+| Optional webcam overlay and click highlighting | Implemented; device validation required |
+| Setup panel, countdown and configurable global shortcuts | Implemented; unit tested |
+| Recordings library, thumbnails, trim and GIF export | Implemented; editing requires Windows Media Foundation validation |
+| English/Arabic UI and right-to-left layout | Implemented; unit tested |
+| Daily log files, crash logging and installer/portable package workflow | Implemented; release artifacts are not code-signed |
 
-### Installing
+Microphone, system-audio and webcam capture are **off by default**. Click coordinates are retained only while a recording with click highlighting is active. Screen recordings use the capture source's actual dimensions; the application does not currently offer output-resolution or vendor-specific encoder-selection presets.
 
-Download `KINGRecorder-Setup-<version>-x64.exe` (or the portable zip) from the `kingrecorder-installer` artifact of
-a CI run, or from the GitHub Release of a `v*` tag. The build is self-contained (no .NET or Windows App Runtime
-needed). It is **not code-signed**, so Windows SmartScreen shows a warning on first run ("More info" → "Run anyway").
+## Installation
 
-### Hotkeys (defaults, configurable in the setup panel)
+Download the self-contained `KINGRecorder-Setup-<version>-x64.exe` installer or portable archive from a successful CI run or a GitHub Release created from a valid `v<SemVer>` tag. No .NET or Windows App Runtime installation is required. The executable is not code-signed, so Windows SmartScreen may show a warning on first launch.
 
-| Keys | Action |
+## Default shortcuts
+
+| Shortcut | Action |
 |---|---|
-| Ctrl+Shift+R | Start / stop recording (cancels a running countdown) |
-| Ctrl+Shift+P | Pause / resume |
-| Ctrl+Shift+S | Screenshot |
+| Ctrl+Shift+R | Start/stop recording; cancels an active countdown |
+| Ctrl+Shift+P | Pause/resume |
+| Ctrl+Shift+S | Take a screenshot |
 
-### Engineering standards
+Shortcuts can be changed in the setup panel.
 
-- `.NET 10` (`net10.0-windows10.0.19041.0`) with `<TreatWarningsAsErrors>true</TreatWarningsAsErrors>`.
-- SDK pinned in `global.json`; package versions centralized in `Directory.Packages.props`.
-- Strict P/Invoke layout: `MONITORINFOEX` 104 B, `DEVMODE` 220 B, `RECT` 16 B, 4-byte `BOOL` for `DWMWA_CLOAKED`.
-- Explicit unavailable implementations; no fabricated output files, meters or success reports.
-- Single resource ownership: the DI container disposes services, `RecordingEngine` disposes only its own state.
+## Build and test
 
----
-
-## 2. Solution structure
-
-```text
-KINGRecorder.sln
-├── Directory.Build.props            # Shared .NET 10 / warnings-as-errors properties
-├── Directory.Packages.props         # Central package versions
-├── global.json                      # SDK 10.0.100 (rollForward: latestMinor)
-├── src/
-│   ├── KINGRecorder.App/            # WinUI 3 shell, DispatcherQueue adapter, composition root
-│   ├── KINGRecorder.Presentation/   # MainViewModel, IUiDispatcher (no WinUI reference; unit tested)
-│   ├── KINGRecorder.Core/           # Models, enums, interfaces, exceptions, state table
-│   ├── KINGRecorder.Capture/        # Win32 enumeration today; Windows.Graphics.Capture in Phase 1
-│   ├── KINGRecorder.Audio/          # Device enumeration today; WASAPI in Phase 3
-│   ├── KINGRecorder.Recording/      # Session lifecycle engine; explicit unavailable stubs
-│   └── KINGRecorder.Infrastructure/ # Settings persistence
-├── tests/
-│   ├── KINGRecorder.Core.Tests/            # State machine
-│   ├── KINGRecorder.Capture.Tests/         # Interop layout, DPI, cancellation, DI
-│   ├── KINGRecorder.Recording.Tests/       # Engine lifecycle, event isolation, shutdown, DI
-│   ├── KINGRecorder.Presentation.Tests/    # ViewModel threading with a fake dispatcher
-│   └── KINGRecorder.Infrastructure.Tests/  # Settings persistence, DI
-├── docs/
-│   ├── PHASE_0_2_1_REPORT.md               # Phase 0.2.1 lifecycle/threading report (current)
-│   ├── PHASE_0_2_AUDIT.md                  # Phase 0.2 audit
-│   ├── PHASE_0_2_IMPLEMENTATION_REPORT.md  # Phase 0.2 changes, evidence, readiness
-│   ├── ARCHITECTURE.md                     # Implemented vs target architecture
-│   ├── BUILD_VALIDATION.md                 # Build, test and CI instructions
-│   ├── DEPENDENCIES.md
-│   ├── MIGRATION_PLAN.md
-│   ├── FINAL_ENGINEERING_AUDIT.md          # Earlier audit (see its Phase 0.2 correction note)
-│   └── PHASE_0_1*_REPORT.md
-├── .github/workflows/windows-build.yml     # Windows CI (green on phase-0.2.1-lifecycle-hardening)
-```
-
----
-
-## 3. Building and testing
-
-### Prerequisites
-
-- Windows 10 build 19041+ or Windows 11 (x64).
-- .NET SDK `10.0.100` (as pinned by `global.json`) or newer `10.0.x` minor.
-- Optional: Visual Studio 2022 17.10+ with Windows App SDK C# templates.
+Requirements: Windows 11 build 22621 or newer, .NET SDK `10.0.100` (or a later 10.0.x SDK allowed by `global.json`), and x64 build tools.
 
 ```powershell
 dotnet --info
 dotnet restore KINGRecorder.sln
 dotnet build KINGRecorder.sln -c Debug -p:Platform=x64
-dotnet test  KINGRecorder.sln -c Debug --no-build -p:Platform=x64 --logger trx
+dotnet test KINGRecorder.sln -c Debug --no-build -p:Platform=x64 --logger trx
 dotnet build KINGRecorder.sln -c Release -p:Platform=x64
 ```
 
-### Validation status
+The latest successful CI result available during the current review is recorded in [docs/BUILD_VALIDATION.md](docs/BUILD_VALIDATION.md). Changes made after that run require a new CI run before they can be considered validated.
 
-Windows CI is green on commit `9542c1b9a091`:
-[run 42677180920](https://github.com/MOT1209/KING-Rtest/actions/runs/42677180920) — restore, Debug x64 build,
-**167 passed / 0 failed / 0 skipped** across five test projects, Release x64 build. The workstation that authored
-this work has no .NET SDK (every `dotnet` command exits `127`), so all numbers come from CI. Details:
-[docs/BUILD_VALIDATION.md](docs/BUILD_VALIDATION.md).
+## Repository layout
 
-### CI
+```text
+KINGRecorder.sln
+├── Directory.Build.props                 # Shared .NET 10 / Windows 22621 target and warnings-as-errors
+├── Directory.Packages.props              # Central package versions
+├── global.json                           # .NET SDK 10.0.100, latestMinor roll-forward
+├── src/
+│   ├── KINGRecorder.App/                 # WinUI shell, composition root and Windows-specific services
+│   ├── KINGRecorder.Presentation/        # ViewModels, localization and UI-dispatch abstraction
+│   ├── KINGRecorder.Core/                # Models, contracts, media helpers and state machine
+│   ├── KINGRecorder.Capture/             # Windows.Graphics.Capture and Direct3D interop
+│   ├── KINGRecorder.Audio/               # WASAPI capture and audio processing
+│   ├── KINGRecorder.Recording/           # Session lifecycle, Media Foundation encoding and editing
+│   └── KINGRecorder.Infrastructure/      # Settings, library and logging
+├── tests/                                # Five unit-test projects
+├── docs/                                 # Architecture, build validation and historical phase reports
+├── installer/KINGRecorder.iss            # Inno Setup definition (Windows 11 build 22621+)
+└── .github/workflows/windows-build.yml   # Read-only build/package jobs; tag-gated release job
+```
 
-`.github/workflows/windows-build.yml` runs on `windows-latest` with `contents: read`, installs the SDK from
-`global.json`, restores, builds Debug x64, runs the tests (one TRX per project), builds Release x64 and uploads both
-artifacts. It triggers on `main`, `phase-*`, `repair/**`, and on pull requests to `main`; `workflow_dispatch` is
-enabled.
+## Engineering and security
 
----
+- All projects target `net10.0-windows10.0.22621.0`; build warnings are errors.
+- Package versions are centrally managed in `Directory.Packages.props`.
+- CI uses least-privilege token permissions; only the tag-gated release job can write repository contents.
+- The DI container owns pipeline services. Recording shutdown drains active work before service disposal.
 
-## 4. Documentation index
+## Documentation
 
-- [Phase 7 Report](docs/PHASE_7_REPORT.md) — thumbnails, trim, GIF, shortcuts, icon.
-- [Phase 6 Report](docs/PHASE_6_REPORT.md) — logs, area selection, mini toolbar, tray, installer.
-- [Phase 5 Report](docs/PHASE_5_REPORT.md) — remaining features, the Vortice migration and what still needs a manual check.
-- [Phase 4.1 Report](docs/PHASE_4_1_REPORT.md) — review findings and the first end-to-end MP4 pipeline.
-- [Phase 0.2.1 Report](docs/PHASE_0_2_1_REPORT.md) — lifecycle, UI-threading and shutdown repairs with evidence.
-- [Phase 0.2 Audit](docs/PHASE_0_2_AUDIT.md) — what is implemented, partial, missing, or broken.
-- [Phase 0.2 Implementation Report](docs/PHASE_0_2_IMPLEMENTATION_REPORT.md) — changes, validation evidence, readiness.
-- [Architecture](docs/ARCHITECTURE.md) — layers, DI lifetimes, ownership rules, state machine, target pipelines.
-- [Build Validation](docs/BUILD_VALIDATION.md) — commands, environment requirements, CI stages, failure triage.
-- [Dependencies](docs/DEPENDENCIES.md) — package evaluation.
-- [Migration Plan](docs/MIGRATION_PLAN.md) — phased roadmap.
+- [Architecture](docs/ARCHITECTURE.md)
+- [Build and validation status](docs/BUILD_VALIDATION.md)
+- [Dependencies](docs/DEPENDENCIES.md)
+- [Historical migration plan](docs/MIGRATION_PLAN.md) — superseded; use the current architecture and validation guides above.
+- Historical phase and audit reports are retained in `docs/` for context; check their dates and status before relying on them.
 
----
-
-## 5. License
+## License
 
 MIT — see [LICENSE](LICENSE).

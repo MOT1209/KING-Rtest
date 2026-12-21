@@ -41,7 +41,23 @@ public sealed class MediaFoundationEditor : IMediaEditor
         }
 
         var output = UniquePath(sourcePath, $"_{start:mm\\.ss}-{end:mm\\.ss}", ".gif");
-        return Task.Run(() => RunWithMediaFoundation(() => ExportGif(sourcePath, output, start, end, settings, ct)), ct);
+        return Task.Run(() => RunWithMediaFoundation(() =>
+        {
+            var tempOutput = $"{output}.{Guid.NewGuid():N}.tmp";
+            try
+            {
+                ExportGif(sourcePath, tempOutput, start, end, settings, ct);
+                ct.ThrowIfCancellationRequested();
+                File.Move(tempOutput, output);
+                _logger.LogInformation("Exported GIF from {Source} to {Output}.", sourcePath, output);
+                return output;
+            }
+            catch
+            {
+                TryDelete(tempOutput);
+                throw;
+            }
+        }), ct);
     }
 
     private static void Validate(string sourcePath, TimeSpan start, TimeSpan end)
@@ -316,7 +332,6 @@ public sealed class MediaFoundationEditor : IMediaEditor
             }
 
             gif.Finish();
-            _logger.LogInformation("Exported {Frames} GIF frames from {Source} to {Output}.", gif.FrameCount, sourcePath, outputPath);
         }
         catch
         {
@@ -366,6 +381,10 @@ public sealed class MediaFoundationEditor : IMediaEditor
             }
         }
         catch (IOException ex)
+        {
+            _logger.LogWarning(ex, "Could not remove the incomplete output {Path}.", path);
+        }
+        catch (UnauthorizedAccessException ex)
         {
             _logger.LogWarning(ex, "Could not remove the incomplete output {Path}.", path);
         }

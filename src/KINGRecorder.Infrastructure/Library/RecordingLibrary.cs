@@ -77,18 +77,29 @@ public sealed class RecordingLibrary
         return items.OrderByDescending(item => item.CreatedAtUtc).ToList();
     }
 
-    /// <summary>Deletes a library file. Only files with a library extension can be deleted.</summary>
-    public void Delete(RecordingItem item)
+    /// <summary>Deletes a library file only when its normalized path remains inside the configured library directory.</summary>
+    public void Delete(RecordingItem item, string libraryDirectory)
     {
         ArgumentNullException.ThrowIfNull(item);
+        ArgumentException.ThrowIfNullOrWhiteSpace(libraryDirectory);
+
         var extension = Path.GetExtension(item.FilePath);
         if (!VideoExtensions.Concat(ImageExtensions).Contains(extension, StringComparer.OrdinalIgnoreCase))
         {
             throw new InvalidOperationException($"Refusing to delete {item.FilePath}: it is not a recording or screenshot.");
         }
 
-        File.Delete(item.FilePath);
-        _logger.LogInformation("Deleted library item {Path}.", item.FilePath);
+        var root = Path.GetFullPath(libraryDirectory);
+        var target = Path.GetFullPath(item.FilePath);
+        var rootWithSeparator = Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar;
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (!target.StartsWith(rootWithSeparator, comparison))
+        {
+            throw new InvalidOperationException($"Refusing to delete {target}: it is outside library directory {root}.");
+        }
+
+        File.Delete(target);
+        _logger.LogInformation("Deleted library item {Path}.", target);
     }
 
     /// <summary>Human-readable size, e.g. "12.4 MB".</summary>

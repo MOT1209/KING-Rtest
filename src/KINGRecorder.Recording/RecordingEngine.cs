@@ -1,6 +1,6 @@
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
+using System.Drawing;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -33,10 +33,10 @@ namespace KINGRecorder.Recording;
 /// </para>
 /// <para>
 /// Shutdown is coordinated through both gates: <see cref="ShutdownAsync"/> signals cancellation through the
-/// engine-owned source, waits for an in-flight Start/Stop to finish (bounded by
-/// <see cref="ShutdownGateTimeout"/>), aborts whatever part of the pipeline was started, removes the
-/// incomplete output file, then refuses all further operations. <see cref="Dispose"/> remains available as a
-/// best-effort synchronous path for callers that cannot await, and never disposes container-owned services.
+/// engine-owned source, waits for in-flight lifecycle work to finish before cleaning the session, and then refuses
+/// all further operations. It does not release the lifecycle gate or report completion while an operation still
+/// uses a pipeline service, even if that operation temporarily ignores cancellation. <see cref="Dispose"/> remains
+/// available as a synchronous fallback for callers that cannot await, and never disposes container-owned services.
 /// </para>
 /// <para>
 /// Pipeline (Phase 4.1): the capture source reports the frame size, the encoder is opened with it, then screen
@@ -52,13 +52,6 @@ namespace KINGRecorder.Recording;
 /// </remarks>
 public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
 {
-    /// <summary>
-    /// Upper bound for how long <see cref="ShutdownAsync"/> waits for an in-flight lifecycle operation before
-    /// releasing the managed resources it was holding. A native pipeline stage that ignores cancellation is
-    /// therefore bounded instead of potentially hanging process shutdown forever.
-    /// </summary>
-    private static readonly TimeSpan ShutdownGateTimeout = TimeSpan.FromSeconds(10);
-
     private const int LifecycleRunning = 0;
     private const int LifecycleShuttingDown = 1;
     private const int LifecycleShutdownCompleted = 2;
@@ -78,7 +71,7 @@ public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
     private readonly IVideoCompositor _compositor;
     private readonly IEncoderService _encoder;
 
-    /// <summary>Serializes lifecycle operations so concurrent Start/Stop/Cancel calls cannot race.</summary>
+    /// <summary>Serializes recording and still-capture operations so shutdown can safely drain all pipeline use.</summary>
     private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
 
     /// <summary>Serializes shutdown so repeated or concurrent shutdown requests clean up exactly once.</summary>
@@ -95,6 +88,7 @@ public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
     private Timer? _durationTimer;
 
     private RecordingOptions? _currentOptions;
+    private Size? _currentOutputSize;
 
     /// <summary>Owns the output files created by the current recording session and decides who may delete them.</summary>
     private RecordingSessionContext? _session;
@@ -238,6 +232,7 @@ public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
             }
 
             _currentOptions = options;
+            _currentOutputSize = null;
             _session = null;
             _encoderStarted = false;
             _captureStarted = false;
@@ -258,10 +253,9 @@ public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
                 _session = session;
 
                 _logger.LogInformation(
-                    "Initializing recording session. SessionId={SessionId}, Mode={Mode}, Resolution={Resolution}, Fps={Fps}, Compositor={Compositor}, Encoder={Encoder}, Output={Output}",
+                    "Initializing recording session. SessionId={SessionId}, Mode={Mode}, Fps={Fps}, Compositor={Compositor}, Encoder={Encoder}, Output={Output}",
                     session.SessionId,
                     options.Mode,
-                    options.Resolution,
                     (int)options.FrameRate,
                     _compositor.GetType().Name,
                     _encoder.GetType().Name,
@@ -273,6 +267,7 @@ public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
 
                 // The encoder is opened with the real (even-aligned) size of the captured display, window or region.
                 var frameSize = _screenCapture.ResolveCaptureSize(options);
+                _currentOutputSize = frameSize;
                 var fps = (int)options.FrameRate;
                 var includeAudio = options.CaptureMicrophone || options.CaptureSystemAudio;
                 var encoderSettings = new EncoderSettings(
@@ -500,7 +495,9 @@ public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
                     Duration: duration,
                     FileSizeBytes: fileInfo.Length,
                     CreatedAtUtc: DateTime.UtcNow,
-                    Resolution: options?.Resolution.ToString() ?? VideoResolutionPreset.Original.ToString(),
+                    Resolution: _currentOutputSize is { } size
+                        ? FormattableString.Invariant($"{size.Width}x{size.Height}")
+                        : string.Empty,
                     Fps: (int)(options?.FrameRate ?? VideoFrameRate.Fps60),
                     IsScreenshot: false);
 
@@ -596,16 +593,28 @@ public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
         }
 
         using var linkedCancellation = CreateLinkedCancellationToken(ct);
-        var image = await _screenCapture.CaptureStillAsync(options, linkedCancellation.Token).ConfigureAwait(false);
+        await _lifecycleGate.WaitAsync(linkedCancellation.Token).ConfigureAwait(false);
+        try
+        {
+            // A shutdown that started while this screenshot was queued must win before the capture service is used.
+            ThrowIfShuttingDown();
 
-        Directory.CreateDirectory(options.OutputDirectory);
-        var path = Path.Combine(
-            options.OutputDirectory,
-            $"KING_Screenshot_{DateTime.Now:yyyyMMdd_HHmmss_fff}.png");
-        PngWriter.WriteFile(path, image);
+            var image = await _screenCapture.CaptureStillAsync(options, linkedCancellation.Token).ConfigureAwait(false);
+            linkedCancellation.Token.ThrowIfCancellationRequested();
 
-        _logger.LogInformation("Screenshot saved to {Path} ({Width}x{Height}).", path, image.Width, image.Height);
-        return path;
+            Directory.CreateDirectory(options.OutputDirectory);
+            var path = Path.Combine(
+                options.OutputDirectory,
+                $"KING_Screenshot_{DateTime.Now:yyyyMMdd_HHmmss_fff}.png");
+            PngWriter.WriteFile(path, image);
+
+            _logger.LogInformation("Screenshot saved to {Path} ({Width}x{Height}).", path, image.Width, image.Height);
+            return path;
+        }
+        finally
+        {
+            _lifecycleGate.Release();
+        }
     }
 
     /// <summary>
@@ -853,6 +862,7 @@ public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
         StopDurationTicks();
         _stopwatch.Reset();
         _currentOptions = null;
+        _currentOutputSize = null;
         _session?.Dispose();
         _session = null;
         _encoderStarted = false;
@@ -952,10 +962,11 @@ public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
     }
 
     /// <summary>
-    /// The coordinated asynchronous shutdown path used by the application. It refuses new operations, waits
-    /// for an in-flight Start/Stop to finish (bounded by <see cref="ShutdownGateTimeout"/>), signals cancellation
-    /// immediately so any running initialization releases its partial resources, aborts the active session, and
-    /// removes its incomplete output. Safe to call repeatedly; never disposes container-owned services.
+    /// The coordinated asynchronous shutdown path used by the application. It refuses new operations, signals
+    /// cancellation immediately, and waits for every operation holding the lifecycle gate to finish before
+    /// aborting the active session and removing its incomplete output. It deliberately has no timeout: reporting
+    /// completion while a pipeline operation can still use container-owned services would make their disposal
+    /// unsafe. Safe to call repeatedly; never disposes container-owned services.
     /// </summary>
     public async Task ShutdownAsync()
     {
@@ -972,81 +983,35 @@ public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
                 return;
             }
 
-            var gateAcquired = await _lifecycleGate.WaitAsync(ShutdownGateTimeout).ConfigureAwait(false);
-
-            if (gateAcquired)
+            // Never treat a timeout as successful shutdown. A native pipeline operation may ignore cancellation,
+            // but its services must remain alive until that operation releases the gate.
+            await _lifecycleGate.WaitAsync().ConfigureAwait(false);
+            try
             {
                 try
                 {
-                    try
-                    {
-                        await CleanupActiveSessionAsync().ConfigureAwait(false);
-                    }
-                    catch (Exception ex)
-                    {
-                        // Cleanup failures are reported, never rethrown: the process is exiting and the
-                        // container will still dispose the remaining services.
-                        _logger.LogError(ex, "Recording engine cleanup failed during shutdown.");
-                    }
+                    await CleanupActiveSessionAsync().ConfigureAwait(false);
                 }
-                finally
+                catch (Exception ex)
                 {
-                    _lifecycleGate.Release();
+                    // Report cleanup failures, but do not skip the gate release or leave shutdown half-marked.
+                    _logger.LogError(ex, "Recording engine cleanup failed during shutdown.");
                 }
             }
-            else
+            finally
             {
-                _logger.LogWarning(
-                    "Recording engine shutdown did not acquire the lifecycle gate within {TimeoutSeconds} seconds; " +
-                    "the following pipeline resources could not be safely terminated: {UnterminatedResources}.",
-                    ShutdownGateTimeout.TotalSeconds,
-                    DescribeUnterminatedResources());
+                _lifecycleGate.Release();
             }
 
             ClearEventSubscribers();
             Volatile.Write(ref _lifecycle, LifecycleShutdownCompleted);
-
-            if (gateAcquired)
-            {
-                ReleaseShutdownCancellation();
-            }
-            else
-            {
-                _logger.LogWarning(
-                    "Recording engine shutdown completed without releasing the cancellation source because an " +
-                    "in-flight lifecycle operation was still holding the lifecycle gate.");
-            }
-
+            ReleaseShutdownCancellation();
             _logger.LogInformation("RecordingEngine shutdown completed.");
         }
         finally
         {
             _shutdownGate.Release();
         }
-    }
-
-    /// <summary>
-    /// Reports which pipeline resources could not be safely terminated because the shutdown deadline was hit.
-    /// </summary>
-    private string DescribeUnterminatedResources()
-    {
-        var resources = new List<string>();
-        if (_captureStarted)
-        {
-            resources.Add("screen capture");
-        }
-
-        if (_audioStarted)
-        {
-            resources.Add("audio capture");
-        }
-
-        if (_encoderStarted)
-        {
-            resources.Add("encoder");
-        }
-
-        return string.Join(", ", resources);
     }
 
     /// <inheritdoc />
@@ -1056,21 +1021,17 @@ public sealed class RecordingEngine : IRecordingEngine, IAsyncDisposable
     }
 
     /// <summary>
-    /// Bounded, best-effort synchronous shutdown. Prefer <see cref="ShutdownAsync"/> or
-    /// <see cref="DisposeAsync"/>: this overload cannot await, so it blocks on the coordinated shutdown, which
-    /// itself is bounded by <see cref="ShutdownGateTimeout"/>. If the shutdown could not be completed it is
-    /// logged and the caller is expected to retry or to rely on the async path.
+    /// Synchronous fallback for callers that cannot await. Prefer <see cref="ShutdownAsync"/> or
+    /// <see cref="DisposeAsync"/>. This blocks until coordinated shutdown finishes, including any in-flight
+    /// operation that has not yet observed cancellation, and therefore may wait indefinitely if a pipeline stage
+    /// never returns. It never disposes container-owned services.
     /// </summary>
     public void Dispose()
     {
-        if (Interlocked.CompareExchange(ref _lifecycle, LifecycleShuttingDown, LifecycleRunning) != LifecycleRunning)
-        {
-            // Shutdown already started or completed; a concurrent ShutdownAsync owns the cleanup.
-            return;
-        }
-
         try
         {
+            // Await even when another caller has already started shutdown: returning early here would let a DI
+            // container dispose the injected pipeline services while that shutdown is still using them.
             ShutdownAsync().GetAwaiter().GetResult();
             _logger.LogInformation("RecordingEngine disposed.");
         }

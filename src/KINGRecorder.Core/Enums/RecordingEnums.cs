@@ -34,14 +34,6 @@ public enum CornerPlacement
     Custom
 }
 
-public enum VideoResolutionPreset
-{
-    Original,
-    P720,
-    P1080,
-    P4K
-}
-
 public enum VideoFrameRate
 {
     Fps30 = 30,
@@ -53,13 +45,4 @@ public enum VideoQuality
     Low,
     Medium,
     High
-}
-
-public enum HardwareAccelerationMode
-{
-    Auto,
-    Nvenc,
-    QuickSync,
-    Amf,
-    SoftwareFallback
 }

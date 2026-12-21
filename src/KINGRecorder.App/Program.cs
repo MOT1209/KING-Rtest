@@ -50,11 +50,20 @@ public static class Program
             // audio and encoder services it collaborates with. Application.Start has already returned, so
             // the XAML message loop no longer needs this thread, and every engine await uses
             // ConfigureAwait(false), which is why blocking on the shutdown here cannot deadlock.
-            ShutDownRecordingEngine(Services);
-
-            // The composition root owns every disposable service, including the capture/audio/encoder
-            // instances that RecordingEngine collaborates with. Release them exactly once on exit.
-            (Services as IDisposable)?.Dispose();
+            if (ShutDownRecordingEngine(Services))
+            {
+                // The composition root owns every disposable service, including the capture/audio/encoder
+                // instances that RecordingEngine collaborates with. Release them only after shutdown completed.
+                (Services as IDisposable)?.Dispose();
+            }
+            else
+            {
+                // The process is exiting. Leaking these services is safer than disposing one that a failed
+                // shutdown may still be using from an in-flight pipeline operation.
+                Services.GetService<ILoggerFactory>()
+                    ?.CreateLogger("KINGRecorder.App.Program")
+                    .LogCritical("DI container disposal was skipped because recording-engine shutdown did not complete.");
+            }
         }
     }
 
@@ -79,24 +88,26 @@ public static class Program
             Environment.Version);
     }
 
-    private static void ShutDownRecordingEngine(IServiceProvider services)
+    private static bool ShutDownRecordingEngine(IServiceProvider services)
     {
-        // Resolved lazily: the engine may never have been created if the window failed to open.
-        if (services.GetService<IRecordingEngine>() is not { } engine)
-        {
-            return;
-        }
-
         try
         {
+            // Construction only creates managed service wrappers; devices are not opened until a recording starts.
+            if (services.GetService<IRecordingEngine>() is not { } engine)
+            {
+                return true;
+            }
+
             engine.ShutdownAsync().GetAwaiter().GetResult();
+            return true;
         }
         catch (Exception ex)
         {
-            // Shutdown must not take the process down on exit; the container is disposed next regardless.
+            // Do not dispose the container after a failed shutdown: an in-flight operation may still use its services.
             services.GetService<ILoggerFactory>()
                 ?.CreateLogger("KINGRecorder.App.Program")
                 .LogError(ex, "Recording engine shutdown did not complete cleanly.");
+            return false;
         }
     }
 

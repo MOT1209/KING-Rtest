@@ -22,6 +22,7 @@ public static class RecordingServiceCollectionExtensions
         // The capture layer registers the real camera; the fallback only applies when it is absent.
         services.TryAddSingleton<IWebcamService, UnavailableWebcamService>();
         services.TryAddSingleton<IMouseClickSource, NoMouseClickSource>();
+        services.TryAddSingleton<IWindowBoundsProvider, NoWindowBoundsProvider>();
         services.TryAddSingleton<IVideoCompositor, OverlayCompositor>();
         services.TryAddSingleton<MediaFoundationEncoderService>();
         services.TryAddSingleton<IEncoderService>(static provider => provider.GetRequiredService<MediaFoundationEncoderService>());
