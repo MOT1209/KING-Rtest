@@ -41,10 +41,30 @@ internal sealed class FakeScreenCaptureService : IScreenCaptureService
 
     public int StillCount { get; private set; }
 
-    public Task<KINGRecorder.Core.Media.CapturedImage> CaptureStillAsync(RecordingOptions options, CancellationToken ct = default)
+    public TaskCompletionSource StillCaptureEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public TaskCompletionSource? StillCaptureGate { get; set; }
+
+    public bool IgnoreStillCaptureCancellation { get; set; }
+
+    public async Task<KINGRecorder.Core.Media.CapturedImage> CaptureStillAsync(RecordingOptions options, CancellationToken ct = default)
     {
         StillCount++;
-        return Task.FromResult(new KINGRecorder.Core.Media.CapturedImage(2, 2, new byte[16]));
+        StillCaptureEntered.TrySetResult();
+
+        if (StillCaptureGate is not null)
+        {
+            if (IgnoreStillCaptureCancellation)
+            {
+                await StillCaptureGate.Task.ConfigureAwait(false);
+            }
+            else
+            {
+                await StillCaptureGate.Task.WaitAsync(ct).ConfigureAwait(false);
+            }
+        }
+
+        return new KINGRecorder.Core.Media.CapturedImage(2, 2, new byte[16]);
     }
 
     /// <summary>Simulates the captured window being closed by the user.</summary>
@@ -168,6 +188,9 @@ internal sealed class FakeEncoderService : IEncoderService
     /// <summary>Optional gate used to force deterministic interleaving in concurrency tests.</summary>
     public TaskCompletionSource? InitializeGate { get; set; }
 
+    /// <summary>When true, the fake remains inside initialization until its gate opens, even after cancellation.</summary>
+    public bool IgnoreInitializeCancellation { get; set; }
+
     /// <summary>Signalled when the encoder enters its initialization phase, for deterministic sequencing.</summary>
     public TaskCompletionSource InitializationEntered { get; } = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -201,7 +224,14 @@ internal sealed class FakeEncoderService : IEncoderService
         {
             try
             {
-                await InitializeGate.Task.WaitAsync(ct).ConfigureAwait(false);
+                if (IgnoreInitializeCancellation)
+                {
+                    await InitializeGate.Task.ConfigureAwait(false);
+                }
+                else
+                {
+                    await InitializeGate.Task.WaitAsync(ct).ConfigureAwait(false);
+                }
             }
             catch (OperationCanceledException)
             {
@@ -303,10 +333,8 @@ internal static class TestRecordingOptions
         MicrophoneVolume: 0.8f,
         CaptureSystemAudio: false,
         SystemAudioVolume: 0.8f,
-        Resolution: VideoResolutionPreset.P1080,
         FrameRate: VideoFrameRate.Fps60,
         Quality: VideoQuality.High,
-        Acceleration: HardwareAccelerationMode.Auto,
         OutputDirectory: outputDirectory);
 }
 

@@ -62,13 +62,42 @@ public sealed class RecordingLibraryTests : IDisposable
         File.WriteAllBytes(image, new byte[] { 1 });
         var item = _library.List(_directory).Single();
 
-        _library.Delete(item);
+        _library.Delete(item, _directory);
         Assert.False(File.Exists(image));
 
         var text = Path.Combine(_directory, "keep.txt");
         File.WriteAllText(text, "x");
-        Assert.Throws<InvalidOperationException>(() => _library.Delete(item with { FilePath = text }));
+        Assert.Throws<InvalidOperationException>(() => _library.Delete(item with { FilePath = text }, _directory));
         Assert.True(File.Exists(text));
+    }
+
+    [Fact]
+    public void Delete_RefusesLibraryExtensionsOutsideTheConfiguredDirectory()
+    {
+        var outside = Path.Combine(Path.GetTempPath(), $"king_rec_outside_{Guid.NewGuid():N}.png");
+        File.WriteAllBytes(outside, new byte[] { 1 });
+
+        try
+        {
+            var item = new RecordingItem(
+                Guid.NewGuid(),
+                "outside",
+                Path.GetFileName(outside),
+                outside,
+                TimeSpan.Zero,
+                1,
+                DateTime.UtcNow,
+                string.Empty,
+                0,
+                IsScreenshot: true);
+
+            Assert.Throws<InvalidOperationException>(() => _library.Delete(item, _directory));
+            Assert.True(File.Exists(outside));
+        }
+        finally
+        {
+            File.Delete(outside);
+        }
     }
 
     [Theory]

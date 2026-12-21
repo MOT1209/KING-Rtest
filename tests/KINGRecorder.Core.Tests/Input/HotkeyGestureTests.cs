@@ -23,6 +23,7 @@ public class HotkeyGestureTests
 
     [Theory]
     [InlineData("")]
+    [InlineData("+++")]
     [InlineData("R")]
     [InlineData("Ctrl+Ctrl+R")]
     [InlineData("Ctrl+Banana")]

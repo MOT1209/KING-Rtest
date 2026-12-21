@@ -1,7 +1,5 @@
 using System;
-using System.Diagnostics;
 using System.IO;
-using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging.Abstractions;
 using KINGRecorder.Core.Enums;
@@ -108,6 +106,58 @@ public sealed class EngineShutdownTests : IDisposable
         Assert.Equal(0, _audio.StartCount);
         Assert.False(File.Exists(_encoder.OutputPath));
         Assert.Equal(RecordingState.Idle, engine.State);
+    }
+
+    [Fact]
+    public async Task ShutdownAsync_WhenInitializationIgnoresCancellation_WaitsForTheOperationBeforeCompleting()
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _encoder.InitializeGate = gate;
+        _encoder.IgnoreInitializeCancellation = true;
+
+        var engine = CreateEngine();
+        var start = engine.StartRecordingAsync(CreateOptions());
+        await _encoder.InitializationEntered.Task;
+
+        var shutdown = engine.ShutdownAsync();
+        var dispose = Task.Run(engine.Dispose);
+
+        // Neither shutdown nor DI-style synchronous disposal may finish while the operation still uses the encoder.
+        Assert.False(shutdown.IsCompleted);
+        Assert.False(dispose.IsCompleted);
+        Assert.False(_encoder.IsDisposed);
+        Assert.False(_capture.IsDisposed);
+
+        gate.TrySetResult();
+
+        await Task.WhenAll(shutdown, dispose).WaitAsync(TimeSpan.FromSeconds(5));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => start);
+
+        Assert.False(_encoder.IsDisposed);
+        Assert.False(_capture.IsDisposed);
+        Assert.Equal(RecordingState.Idle, engine.State);
+    }
+
+    [Fact]
+    public async Task ShutdownAsync_WhenScreenshotIgnoresCancellation_WaitsForCaptureServiceUseToFinish()
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _capture.StillCaptureGate = gate;
+        _capture.IgnoreStillCaptureCancellation = true;
+
+        using var engine = CreateEngine();
+        var screenshot = engine.CaptureScreenshotAsync(CreateOptions());
+        await _capture.StillCaptureEntered.Task;
+
+        var shutdown = engine.ShutdownAsync();
+        Assert.False(shutdown.IsCompleted);
+        Assert.False(_capture.IsDisposed);
+
+        gate.TrySetResult();
+
+        await shutdown.WaitAsync(TimeSpan.FromSeconds(5));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => screenshot);
+        Assert.Empty(Directory.GetFiles(_outputDirectory, "KING_Screenshot_*.png"));
     }
 
     [Fact]

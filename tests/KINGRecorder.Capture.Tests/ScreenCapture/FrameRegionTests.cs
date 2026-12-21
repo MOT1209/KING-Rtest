@@ -85,9 +85,7 @@ public class FrameRegionTests
         MicrophoneVolume: 0.8f,
         CaptureSystemAudio: false,
         SystemAudioVolume: 0.8f,
-        Resolution: VideoResolutionPreset.Original,
         FrameRate: VideoFrameRate.Fps30,
         Quality: VideoQuality.High,
-        Acceleration: HardwareAccelerationMode.Auto,
         OutputDirectory: "C:\\recordings");
 }

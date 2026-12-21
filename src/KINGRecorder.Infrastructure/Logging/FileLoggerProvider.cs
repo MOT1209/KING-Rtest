@@ -25,6 +25,7 @@ public sealed class FileLoggerProvider : ILoggerProvider
     private readonly Thread _writer;
     private readonly Func<DateTime> _clock;
     private readonly LogLevel _minimumLevel;
+    private string? _activeFilePath;
     private int _disposed;
 
     public FileLoggerProvider(string directory, LogLevel minimumLevel = LogLevel.Information, Func<DateTime>? clock = null)
@@ -33,7 +34,7 @@ public sealed class FileLoggerProvider : ILoggerProvider
         _minimumLevel = minimumLevel;
         _clock = clock ?? (() => DateTime.Now);
         System.IO.Directory.CreateDirectory(directory);
-        DeleteOldFiles();
+        DeleteOldFiles(_clock());
 
         _writer = new Thread(WriteLoop) { IsBackground = true, Name = "KING file logger" };
         _writer.Start();
@@ -88,7 +89,15 @@ public sealed class FileLoggerProvider : ILoggerProvider
         {
             try
             {
-                var path = FileFor(_clock());
+                var writeTime = _clock();
+                var path = FileFor(writeTime);
+                if (!string.Equals(path, _activeFilePath, StringComparison.OrdinalIgnoreCase))
+                {
+                    // Reapply retention when a long-running app crosses into a new daily log file.
+                    DeleteOldFiles(writeTime);
+                    _activeFilePath = path;
+                }
+
                 using var stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
                 using var writer = new StreamWriter(stream, new UTF8Encoding(false));
                 writer.WriteLine(first);
@@ -107,14 +116,17 @@ public sealed class FileLoggerProvider : ILoggerProvider
         }
     }
 
-    private void DeleteOldFiles()
+    private void DeleteOldFiles(DateTime currentTime)
     {
         try
         {
-            var old = new DirectoryInfo(Directory)
-                .GetFiles("king-*.log")
+            var files = new DirectoryInfo(Directory).GetFiles("king-*.log");
+            var currentFileName = Path.GetFileName(FileFor(currentTime));
+            var currentFileAlreadyExists = files.Any(file => string.Equals(file.Name, currentFileName, StringComparison.OrdinalIgnoreCase));
+            var filesToKeep = currentFileAlreadyExists ? RetainedFiles : RetainedFiles - 1;
+            var old = files
                 .OrderByDescending(file => file.Name, StringComparer.Ordinal)
-                .Skip(RetainedFiles - 1);
+                .Skip(filesToKeep);
             foreach (var file in old)
             {
                 file.Delete();

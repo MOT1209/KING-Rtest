@@ -1,4 +1,8 @@
-# KING RECORDER — Comprehensive Final Engineering Audit
+# KING RECORDER — Historical Final Engineering Audit
+
+> **Historical snapshot:** this audit describes the Phase 0.1.5 repository state, not the current product or validation
+> status. Its Windows 19041 target and CI conclusions have since been superseded. See the current
+> [Architecture](ARCHITECTURE.md), [Dependencies](DEPENDENCIES.md), and [Build Validation](BUILD_VALIDATION.md) guides.
 
 ## 1. Executive Summary
 This document records the official result of the comprehensive project repair, production foundation stabilization, and CI integration for **KING RECORDER v1.0.0 MVP** (Phase 0.1.5).

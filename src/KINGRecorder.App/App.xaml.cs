@@ -14,12 +14,10 @@ public partial class App : Application
     {
         this.InitializeComponent();
 
-        // XAML exceptions are logged; the app keeps running when the failure was in an event handler.
+        // Record an unhandled XAML exception, but do not claim recovery: command and event boundaries must handle
+        // expected failures explicitly, while unexpected UI failures remain visible to the runtime.
         UnhandledException += (_, e) =>
-        {
-            Program.Services.GetService<ILogger<App>>()?.LogError(e.Exception, "Unhandled UI exception: {Message}", e.Message);
-            e.Handled = true;
-        };
+            Program.Services.GetService<ILogger<App>>()?.LogCritical(e.Exception, "Unhandled UI exception: {Message}", e.Message);
     }
 
     protected override async void OnLaunched(LaunchActivatedEventArgs args)
@@ -38,7 +36,8 @@ public partial class App : Application
             services.GetRequiredService<ILogger<MainWindow>>());
         services.GetRequiredService<Services.WindowHost>().MainWindow = window;
 
-        // The low-level mouse hook needs the UI thread's message loop.
+        // The hook needs the UI thread's message loop. It retains no click locations until an active recording
+        // enables click highlighting through the compositor.
         var mouseHook = services.GetRequiredService<Services.LowLevelMouseHook>();
         mouseHook.Install();
 

@@ -97,6 +97,15 @@ public interface IMouseClickSource
 {
     /// <summary>Clicks that happened at or after <paramref name="since"/> (<see cref="KINGRecorder.Core.Timing.SystemClock"/> time).</summary>
     IReadOnlyList<MouseClick> ClicksSince(TimeSpan since);
+
+    /// <summary>Enables click-location collection only while a recording with click highlighting is active.</summary>
+    void SetCaptureEnabled(bool enabled);
+}
+
+/// <summary>Resolves the current physical-pixel bounds of a captured top-level window.</summary>
+public interface IWindowBoundsProvider
+{
+    bool TryGetVisibleWindowBounds(IntPtr windowHandle, out Rectangle bounds);
 }
 
 /// <summary>Edits finished recordings: trimming and GIF export.</summary>
@@ -181,10 +190,10 @@ public interface IRecordingEngine : IDisposable, IAsyncDisposable
     Task<string> CaptureScreenshotAsync(RecordingOptions options, CancellationToken ct = default);
 
     /// <summary>
-    /// Coordinated shutdown used by the application: refuses new operations, signals cancellation of an
-    /// in-flight Start/Stop through the engine-owned cancellation source, waits for an in-flight Start/Stop
-    /// (bounded) to finish, aborts the active session, removes its incomplete output and then releases
-    /// the engine's event subscribers. Safe to call repeatedly; never disposes container-owned services.
+    /// Coordinated shutdown used by the application: refuses new operations, signals cancellation through the
+    /// engine-owned cancellation source, waits for active capture/recording work to release its pipeline services,
+    /// aborts the active session and removes its incomplete output. It has no timeout: callers must not dispose
+    /// container-owned services while an operation may still be using them. Safe to call repeatedly.
     /// </summary>
     Task ShutdownAsync();
 }

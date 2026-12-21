@@ -10,8 +10,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\KINGRecorder.Core\KINGRecorder.Core.csproj" />
-    <ProjectReference Include="..\KINGRecorder.Capture\KINGRecorder.Capture.csproj" />
-    <ProjectReference Include="..\KINGRecorder.Audio\KINGRecorder.Audio.csproj" />
   </ItemGroup>
 
   <ItemGroup>

@@ -9,6 +9,7 @@ on:
       - 'phase-*'
       - 'repair/**'
       - 'ccr-*'
+      - 'arena/**'
   pull_request:
     branches:
       - main
@@ -30,6 +31,8 @@ jobs:
     steps:
       - name: Stage A - Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Stage A - Install .NET SDK from global.json
         uses: actions/setup-dotnet@v4
@@ -86,37 +89,52 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     permissions:
-      contents: write
+      contents: read
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Install .NET SDK from global.json
         uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
 
-      - name: Work out the version
+      - name: Work out and validate the version
         id: version
         shell: pwsh
         run: |
-          if ($env:GITHUB_REF -like 'refs/tags/v*') { $v = $env:GITHUB_REF_NAME.Substring(1) }
-          else { $v = "1.0.0-ci.$env:GITHUB_RUN_NUMBER" }
-          "value=$v" >> $env:GITHUB_OUTPUT
-          # Inno Setup needs a numeric version for its own metadata.
-          $numeric = ($v -split '-')[0]
-          "numeric=$numeric" >> $env:GITHUB_OUTPUT
+          $ref = $env:GITHUB_REF
+          if ($ref.StartsWith('refs/tags/v', [System.StringComparison]::Ordinal)) {
+            $version = $env:GITHUB_REF_NAME.Substring(1)
+            $semVerPattern = '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-((?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$'
+            if ($version -notmatch $semVerPattern) {
+              throw "Release tag '$env:GITHUB_REF_NAME' must be a valid SemVer version prefixed with 'v'."
+            }
+          }
+          else {
+            $version = "1.0.0-ci.$env:GITHUB_RUN_NUMBER"
+          }
+
+          $numericVersion = [regex]::Split($version, '[-+]')[0]
+          "value=$version" >> $env:GITHUB_OUTPUT
+          "numeric=$numericVersion" >> $env:GITHUB_OUTPUT
 
       - name: Publish self-contained x64 build
         shell: pwsh
-        run: >
-          dotnet publish src/KINGRecorder.App/KINGRecorder.App.csproj
-          -c Release -r win-x64 --self-contained true
-          -p:Platform=x64
-          -p:WindowsAppSDKSelfContained=true
-          -p:Version=${{ steps.version.outputs.numeric }}
-          -o publish
+        env:
+          NUMERIC_VERSION: ${{ steps.version.outputs.numeric }}
+        run: |
+          $versionProperty = "-p:Version=$env:NUMERIC_VERSION"
+          dotnet publish src/KINGRecorder.App/KINGRecorder.App.csproj `
+            -c Release -r win-x64 --self-contained true `
+            -p:Platform=x64 `
+            -p:WindowsAppSDKSelfContained=true `
+            $versionProperty `
+            -o publish
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Install Inno Setup
         shell: pwsh
@@ -124,16 +142,31 @@ jobs:
 
       - name: Build installer
         shell: pwsh
-        run: >
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          /DAppVersion=${{ steps.version.outputs.value }}
-          /DSourceDir=$env:GITHUB_WORKSPACE\publish
-          /DOutputDir=$env:GITHUB_WORKSPACE\dist
-          installer\KINGRecorder.iss
+        env:
+          APP_VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          $sourceDir = Join-Path $env:GITHUB_WORKSPACE 'publish'
+          $outputDir = Join-Path $env:GITHUB_WORKSPACE 'dist'
+          New-Item -ItemType Directory -Path $outputDir -Force | Out-Null
+
+          $compilerPath = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          $compilerArgs = @(
+            "/DAppVersion=$env:APP_VERSION"
+            "/DSourceDir=$sourceDir"
+            "/DOutputDir=$outputDir"
+            'installer\KINGRecorder.iss'
+          )
+          & $compilerPath @compilerArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Zip portable build
         shell: pwsh
-        run: Compress-Archive -Path publish\* -DestinationPath dist\KINGRecorder-Portable-${{ steps.version.outputs.value }}-x64.zip
+        env:
+          APP_VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          $sourcePath = Join-Path $env:GITHUB_WORKSPACE 'publish\*'
+          $archivePath = Join-Path $env:GITHUB_WORKSPACE "dist\KINGRecorder-Portable-$env:APP_VERSION-x64.zip"
+          Compress-Archive -Path $sourcePath -DestinationPath $archivePath
 
       - name: Upload installer and portable build
         uses: actions/upload-artifact@v4
@@ -142,9 +175,37 @@ jobs:
           path: dist/*
           retention-days: 30
 
-      - name: Create GitHub release (tags only)
-        if: startsWith(github.ref, 'refs/tags/v')
+  release:
+    name: Create GitHub release
+    needs: package
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download packaged release files
+        uses: actions/download-artifact@v4
+        with:
+          name: kingrecorder-installer
+          path: dist
+
+      - name: Create GitHub release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create $env:GITHUB_REF_NAME dist/* --title "KING RECORDER $env:GITHUB_REF_NAME" --generate-notes
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $artifactPaths = @(Get-ChildItem -File -Path dist | ForEach-Object { $_.FullName })
+          if ($artifactPaths.Count -eq 0) {
+            throw 'No installer artifacts were downloaded; refusing to create an empty release.'
+          }
+
+          $releaseArgs = @('release', 'create', $tag) + $artifactPaths + @(
+            '--title', "KING RECORDER $tag",
+            '--generate-notes',
+            '--repo', $env:GITHUB_REPOSITORY
+          )
+          & gh @releaseArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -1,9 +1,13 @@
 # KING RECORDER — Architecture
 
-**Status of this document:** describes what exists in the code today (Phase 6). Everything below is implemented and
-covered by CI; the device paths (capture, WASAPI, camera, Media Foundation) still need a manual check on Windows.
+**Last reviewed:** 2026-12-20. **Status:** maintained against the current source tree; automated Windows CI is still
+required to validate uncommitted changes. The latest known successful baseline is run
+[46636778178](https://github.com/MOT1209/KING-Rtest/actions/runs/46636778178)
+on the parent commit, not this working tree. Capture, WASAPI, camera, Media Foundation, installation, and performance
+still require validation on physical Windows devices.
 
-- Target stack: C# 13 / .NET 10 (`net10.0-windows10.0.19041.0`), WinUI 3 + Windows App SDK 1.5, Direct3D 11, x64.
+- Target stack: C# 14 / .NET 10 (`net10.0-windows10.0.22621.0`), Windows 11 22H2+, WinUI 3 + Windows App SDK 1.5,
+  Direct3D 11, x64.
 - Product identity: KING RECORDER 1.0.0 MVP, Premium KING palette (charcoal black `#0C0D10`, gold `#D4AF37`,
   recording red `#EF4444`).
 
@@ -21,9 +25,11 @@ KINGRecorder.App  (WinUI 3 shell, DispatcherQueue adapter, composition root)
    └── KINGRecorder.Infrastructure  (settings, recordings library, MP4 duration reader, file logger)
 ```
 
-Dependency rule: every product project may reference `Core`; `Core` references nothing. `Recording` also references
-`Capture` and `Audio` but consumes only `Core` abstractions (the project references are currently unnecessary and are
-kept only to avoid churn).
+Dependency rule: product layers consume `Core` contracts; `Core` references nothing. `Recording` now references only
+`Core` and does not depend on the Windows capture or audio implementations. The App composition root references and
+registers Capture, Audio, and Recording together, so the platform adapters are injected through Core interfaces. It
+registers Capture and Audio before Recording because Recording's `TryAdd` registrations provide fallbacks when a host
+has not registered the platform adapters.
 
 ```mermaid
 graph TD
@@ -38,8 +44,6 @@ graph TD
     Capture --> Core
     Audio --> Core
     Recording --> Core
-    Recording -.unused.-> Capture
-    Recording -.unused.-> Audio
     Infra --> Core
 ```
 
@@ -52,9 +56,9 @@ Registration lives next to each implementation so it can be unit tested without 
 | Extension | Location | Registrations |
 |---|---|---|
 | `AddKingRecorderInfrastructure()` | `src/KINGRecorder.Infrastructure/InfrastructureServiceCollectionExtensions.cs` | `SettingsManager` → singleton |
-| `AddKingRecorderCapture()` | `src/KINGRecorder.Capture/CaptureServiceCollectionExtensions.cs` | `Direct3D11CaptureEngine` singleton + `IScreenCaptureService` from the same instance; `IWebcamService` → `MediaCaptureWebcamService` |
+| `AddKingRecorderCapture()` | `src/KINGRecorder.Capture/CaptureServiceCollectionExtensions.cs` | `Direct3D11CaptureEngine` singleton + `IScreenCaptureService` from the same instance; `IWindowBoundsProvider` → `WindowBoundsProvider`; `IWebcamService` → `MediaCaptureWebcamService` |
 | `AddKingRecorderAudio()` | `src/KINGRecorder.Audio/AudioServiceCollectionExtensions.cs` | `WasapiAudioCaptureService` singleton + `IAudioCaptureService` from the same instance |
-| `AddKingRecorderRecording()` | `src/KINGRecorder.Recording/RecordingServiceCollectionExtensions.cs` | `IVideoCompositor` → `OverlayCompositor`, `IEncoderService` → `MediaFoundationEncoderService`, fallbacks `UnavailableWebcamService` / `NoMouseClickSource` when the host registers none, `RecordingEngine` singleton + `IRecordingEngine` |
+| `AddKingRecorderRecording()` | `src/KINGRecorder.Recording/RecordingServiceCollectionExtensions.cs` | `IVideoCompositor` → `OverlayCompositor`, `IEncoderService` → `MediaFoundationEncoderService`, fallbacks for webcam, mouse clicks, and window bounds when a host registers none, `RecordingEngine` singleton + `IRecordingEngine` |
 | App (`Program.cs`) | `src/KINGRecorder.App` | file logger, `LowLevelMouseHook` as `IMouseClickSource`, `ShellFileLauncher`, `AreaSelector`, `FolderPickerService`, `WindowHost`, `IUiDispatcher` |
 
 All registrations use `TryAdd`, so a host or a test can substitute an implementation without duplicate registration.
@@ -67,16 +71,17 @@ returns.
 
 1. **The DI container owns every disposable service.** `RecordingEngine` collaborates with capture/audio/compositor/
    encoder but never disposes them.
-2. `RecordingEngine` releases only its own state: `ShutdownAsync()` waits for an in-flight lifecycle operation,
-   aborts the started pipeline stages, deletes the incomplete output, resets the stopwatch and clears its event
-   handlers. `Dispose()` is the bounded synchronous fallback for callers that cannot await (5 s per gate, then it
-   logs and defers). Both are idempotent and neither disposes capture/audio/compositor/encoder.
+2. `RecordingEngine` releases only its own state: `ShutdownAsync()` signals cancellation, waits until all work holding
+   the lifecycle gate finishes, aborts started pipeline stages, deletes incomplete session output, resets the stopwatch,
+   and clears event handlers. Shutdown has no timeout; if a native operation ignores cancellation, the wait can be
+   indefinite. `Dispose()` uses the same coordinated path and neither method disposes capture/audio/compositor/encoder.
 3. `Program.Main` awaits `IRecordingEngine.ShutdownAsync()` in a `finally` block **before** disposing the service
-   provider, so no container-owned service is released while the engine still uses it.
+   provider. If shutdown fails, it deliberately skips provider disposal rather than release services that may still
+   be in use.
 4. `MainViewModel` is transient, marshals engine notifications through `IUiDispatcher`, and unsubscribes exactly
    once in `Dispose`, which `App.OnLaunched` hooks to `Window.Closed`.
-5. Unavailable capabilities are registered as explicit throwing stubs, never as silent no-ops and never as fake
-   producers of output.
+5. Unavailable camera/encoder capabilities use explicit stubs; headless/test hosts can use no-op mouse-click and
+   window-bounds adapters. None of these adapters fabricates a recording or screenshot.
 
 ---
 
@@ -92,8 +97,8 @@ stateDiagram-v2
     Initializing --> Recording : encoder+capture+audio started
     Initializing --> Idle : cancelled
     Initializing --> Error : initialization failed
-    Recording --> Paused : (reserved — not reachable today)
-    Paused --> Recording : (reserved — not reachable today)
+    Recording --> Paused : Pause
+    Paused --> Recording : Resume
     Recording --> Stopping : Stop / Cancel
     Paused --> Stopping : Stop / Cancel
     Stopping --> Finalizing : pipeline stopped
@@ -113,18 +118,19 @@ Guarantees implemented in Phase 0.2:
 
 - **Validated transitions only.** Anything outside the table throws `InvalidOperationException` from
   `EnsureTransition`, so an illegal sequence cannot be represented.
-- **Serialized lifecycle.** A `SemaphoreSlim` gate serializes `Start`/`Stop`/`Cancel`; concurrent `Start` calls
-  cannot both begin a session, and a second `Stop` cannot double-finalize.
+- **Serialized lifecycle.** A `SemaphoreSlim` gate serializes start, stop, cancel, pause/resume, screenshots, and
+  shutdown-sensitive pipeline use; concurrent `Start` calls cannot both begin a session, and a second `Stop` cannot
+  double-finalize.
 - **Recovery.** A failed session lands in `Error`, which has explicit exits to `Idle` (cancel) and `Initializing`
   (retry). Failures never permanently lock the engine.
-- **Partial initialization cleanup.** Each pipeline stage is tracked (`_encoderStarted`, `_captureStarted`,
-  `_audioStarted`); on failure or cancellation only the started stages are stopped, and only once.
+- **Partial initialization cleanup.** Encoder, compositor, screen-capture, and audio stages are tracked; on failure or
+  cancellation only started stages are stopped, and incomplete files owned by the session are removed.
 - **Cancellation.** A cancelled token rethrows `OperationCanceledException` unchanged, cleans up partial state and
   returns the engine to `Idle`.
 - **Error fidelity.** The original exception type, message, stack trace and inner exception are preserved (`throw;`,
   no blanket rewrapping).
-- **Honest pause.** `PauseRecordingAsync` throws `NotSupportedException` while `Recording` and keeps recording,
-  because no capture/encode pipeline exists to suspend. `Paused` remains defined for the future pipeline.
+- **Pause/resume.** `PauseRecordingAsync` and `ResumeRecordingAsync` coordinate with the encoder; `PauseTimeline` removes
+  paused intervals from the file timeline, while the capture source may continue running.
 - **Isolated notifications (Phase 0.2.1).** The transition is committed before any subscriber runs; each subscriber
   is invoked inside its own `try`/`catch`, and failures are logged with the transition and the subscriber type. A
   subscriber can neither abort a transition, skip later subscribers, nor replace the recording exception.
@@ -133,8 +139,8 @@ Guarantees implemented in Phase 0.2:
   to `Error` with the shutdown reason.
 - **No incomplete output.** Failed or cancelled initialization deletes the file the encoder had already opened.
 
-`DurationUpdated` is raised once with the final duration on a successful stop. Periodic ticking requires the real
-capture clock and arrives with Phase 1.
+`DurationUpdated` ticks every second while recording and is raised once more with the final duration on a successful
+stop. The UI is notified through the dispatcher path below.
 
 ### UI dispatch path (Phase 0.2.1)
 
@@ -176,9 +182,15 @@ Phase 4–6 added (all in `CaptureInterop` or the App services): `IDirect3DDxgiI
 `IGraphicsCaptureItemInterop.CreateForMonitor`, `DWMWA_EXTENDED_FRAME_BOUNDS`, `RegisterHotKey`, `SetWindowSubclass`,
 `SetWindowsHookEx(WH_MOUSE_LL)`, `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` and `Shell_NotifyIcon`.
 
-`SettingsManager` persists `RecordingOptions` as JSON under `%LOCALAPPDATA%\KINGRecorder\settings.json` using a
-temporary file plus `File.Replace`, validates volume ranges (including NaN/Infinity) and defaults the output
-directory to `%USERPROFILE%\Videos\KING Recorder`.
+`SettingsManager` persists schema-versioned `RecordingOptions` JSON under `%LOCALAPPDATA%\KINGRecorder\settings.json`.
+It reads the previous unversioned format, validates enum/value ranges and shortcuts, and writes to a unique sibling
+temporary file before moving it over the destination. Defaults store output in `%USERPROFILE%\Videos\KING Recorder`.
+
+`LowLevelMouseHook` is installed on the UI thread but does not retain click coordinates unless a recording enables
+`HighlightClicks`; disabling capture clears its bounded click buffer. For window recordings, `OverlayCompositor` asks
+`IWindowBoundsProvider` for current physical bounds while composing each frame, and falls back to the initial window
+origin when the query is unavailable. `FileLoggerProvider` writes local-date files and reapplies its seven-file
+retention limit when a new daily file is opened.
 
 ---
 
@@ -220,9 +232,9 @@ counter, and `PauseTimeline` maps both onto the file timeline relative to the en
 
 | Risk | Impact | Mitigation |
 |---|---|---|
-| Device paths are not exercised by automated tests | A driver or device issue only shows on real hardware | Manual checklist in `docs/PHASE_5_REPORT.md`; daily log files for diagnosis |
-| Zero-copy GPU path is untested on hardware | Possible black or failed video on some drivers | Off by default; falls back to the CPU path when it cannot be set up |
-| CPU read-back costs memory bandwidth at 4K60 | Higher CPU use than the GPU path | GPU path available as opt-in once verified |
-| Window capture origin is taken at start | Click rings drift if the window moves during a recording | Acceptable for the MVP; track the window position per frame later |
-| The real `DispatcherQueue` adapter is only exercised by a fake | A queue-shutdown issue would not be caught automatically | The adapter has no logic beyond `TryEnqueue` |
-| A failed `StopRecordingAsync` keeps its partially written file | A corrupt file can remain after a stop failure | The library hides MP4 files without a `moov` box |
+| Capture, WASAPI, camera, and Media Foundation device paths are not covered by automated tests | Driver or device failures only appear on a real Windows machine | Follow `docs/BUILD_VALIDATION.md`'s manual checklist; send daily logs with bug reports |
+| Zero-copy GPU surfaces are not validated on all adapters | Black video, encoder setup failure, or device-specific instability | Opt-in only; disabled when overlays are active; setup failures fall back to the CPU path |
+| CPU read-back can cost memory bandwidth at 4K60 | Higher CPU use and frame latency | No performance guarantee or hardware benchmark exists yet; compare real workloads before enabling GPU mode by default |
+| DWM window-bounds queries run during composition | Per-frame native query overhead; query may fail for a closing window | Use the initial captured origin as fallback; measure before optimizing |
+| The real `DispatcherQueue` adapter is only exercised by a fake | A queue-shutdown issue would not be caught automatically | The adapter has no logic beyond `TryEnqueue`; manually verify the UI during shutdown |
+| Performance has not been benchmarked on supported hardware | CPU/GPU load and output quality may vary by driver, resolution, and codec | Add reproducible Windows device tests before making throughput claims |

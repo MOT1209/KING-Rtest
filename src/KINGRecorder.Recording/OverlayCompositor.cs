@@ -28,6 +28,7 @@ public sealed class OverlayCompositor : IVideoCompositor
 
     private readonly IWebcamService _webcam;
     private readonly IMouseClickSource _clicks;
+    private readonly IWindowBoundsProvider _windowBounds;
     private readonly ILogger<OverlayCompositor> _logger;
     private readonly object _sync = new();
 
@@ -40,10 +41,15 @@ public sealed class OverlayCompositor : IVideoCompositor
     private double _dpiScale = 1.0;
     private int _composeErrors;
 
-    public OverlayCompositor(IWebcamService webcam, IMouseClickSource clicks, ILogger<OverlayCompositor> logger)
+    public OverlayCompositor(
+        IWebcamService webcam,
+        IMouseClickSource clicks,
+        IWindowBoundsProvider windowBounds,
+        ILogger<OverlayCompositor> logger)
     {
         _webcam = webcam ?? throw new ArgumentNullException(nameof(webcam));
         _clicks = clicks ?? throw new ArgumentNullException(nameof(clicks));
+        _windowBounds = windowBounds ?? throw new ArgumentNullException(nameof(windowBounds));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -86,6 +92,8 @@ public sealed class OverlayCompositor : IVideoCompositor
             _dpiScale = options.TargetDisplay?.DpiScale is > 0 and var scale ? scale : 1.0;
             _composeErrors = 0;
         }
+
+        _clicks.SetCaptureEnabled(options.HighlightClicks);
 
         var settings = options.WebcamSettings;
         if (!settings.IsEnabled)
@@ -172,7 +180,7 @@ public sealed class OverlayCompositor : IVideoCompositor
             {
                 // A window can move while it is recorded: place clicks relative to where it is now.
                 if (trackedWindow != IntPtr.Zero
-                    && KINGRecorder.Capture.ScreenCapture.Direct3D11CaptureEngine.TryGetVisibleWindowBounds(trackedWindow, out var windowBounds))
+                    && _windowBounds.TryGetVisibleWindowBounds(trackedWindow, out var windowBounds))
                 {
                     origin = windowBounds.Location;
                 }
@@ -234,6 +242,8 @@ public sealed class OverlayCompositor : IVideoCompositor
             _trackedWindow = IntPtr.Zero;
         }
 
+        _clicks.SetCaptureEnabled(false);
+
         if (!wasStarted)
         {
             return;
@@ -256,6 +266,8 @@ public sealed class OverlayCompositor : IVideoCompositor
             _webcamSettings = null;
             _highlightClicks = false;
         }
+
+        _clicks.SetCaptureEnabled(false);
     }
 }
 
@@ -263,4 +275,18 @@ public sealed class OverlayCompositor : IVideoCompositor
 public sealed class NoMouseClickSource : IMouseClickSource
 {
     public IReadOnlyList<MouseClick> ClicksSince(TimeSpan since) => Array.Empty<MouseClick>();
+
+    public void SetCaptureEnabled(bool enabled)
+    {
+    }
+}
+
+/// <summary>Window-bounds fallback used by tests and hosts without the Windows capture integration.</summary>
+public sealed class NoWindowBoundsProvider : IWindowBoundsProvider
+{
+    public bool TryGetVisibleWindowBounds(IntPtr windowHandle, out Rectangle bounds)
+    {
+        bounds = Rectangle.Empty;
+        return false;
+    }
 }

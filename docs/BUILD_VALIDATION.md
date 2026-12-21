@@ -1,6 +1,6 @@
 # KING RECORDER — Build & Validation Guide
 
-**Last updated:** Phase 0.2.1 (2026-11-09)
+**Last updated:** 2026-12-20. The current `arena/698e43cf-king-rtest` working tree is not yet built or tested; see §3.
 
 ---
 
@@ -8,7 +8,7 @@
 
 | Requirement | Value |
 |---|---|
-| OS | Windows 10 build 19041+ or Windows 11 (x64) |
+| OS | Windows 11 build 22621+ (22H2 or newer), x64 |
 | .NET SDK | `10.0.100` exactly as pinned by `global.json` (`rollForward: latestMinor`); the CI step installs the SDK **from `global.json`** |
 | IDE (optional) | Visual Studio 2022 17.10+ with *.NET Desktop Development* and the Windows App SDK C# templates |
 | Windows SDK | Provided per-project by `Microsoft.Windows.SDK.BuildTools` 10.0.26100.1742 |
@@ -49,55 +49,35 @@ Notes:
 
 ## 3. Validation status
 
-### 3.1 Windows CI — verified green
+### 3.1 Most recent remote baseline — successful, but predates this branch's changes
 
 | Property | Value |
 |---|---|
 | Workflow | `Windows Build & Test` (`.github/workflows/windows-build.yml`) |
-| Run | [42677180920](https://github.com/MOT1209/KING-Rtest/actions/runs/42677180920) — conclusion `success` |
-| Branch / commit | `phase-0.2.1-lifecycle-hardening` @ `9542c1b9a091` |
-| Runner | `windows-latest` (Windows Server 2025, image `windows-2025-vs2026`) |
-| SDK | installed from `global.json` (10.0.100, roll-forward to the newest 10.0.x) |
+| Run | [46636778178](https://github.com/MOT1209/KING-Rtest/actions/runs/46636778178) — conclusion `success` |
+| Branch / commit | `main` @ `dbef522a0dd24427fc55678f6641f77b9f2d375c` |
+| Created | 2026-12-01 |
+| Scope | Parent commit for the current branch; **does not validate local code, tests, or workflow edits in this working tree** |
 
-| Stage | Result |
-|---|---|
-| Restore | **Passed** |
-| Debug x64 build | **Passed** |
-| Automated tests | **Passed — 138 passed, 0 failed, 0 skipped** |
-| Release x64 build | **Passed** |
-| TRX artifacts | **Uploaded** — one file per test project (5 files, all present) |
-| Release artifact | **Uploaded** — `kingrecorder-release-x64` |
+The successful run provides a remote baseline only. The latest source changes require a new Windows CI run before they can
+be considered validated. The earlier detailed test-count report is retained as historical evidence, not as a result for
+this branch.
 
-| Test project | Passed | Failed | Skipped |
-|---|---|---|---|
-| `KINGRecorder.Core.Tests` | 59 | 0 | 0 |
-| `KINGRecorder.Recording.Tests` | 42 | 0 | 0 |
-| `KINGRecorder.Capture.Tests` | 22 | 0 | 0 |
-| `KINGRecorder.Infrastructure.Tests` | 6 | 0 | 0 |
-| `KINGRecorder.Presentation.Tests` | 9 | 0 | 0 |
+Historical detailed result: run [42677180920](https://github.com/MOT1209/KING-Rtest/actions/runs/42677180920) on
+`phase-0.2.1-lifecycle-hardening` @ `9542c1b9a091` passed 138 tests; run
+[42662083139](https://github.com/MOT1209/KING-Rtest/actions/runs/42662083139) @ `0c40e28bc242` passed 116 tests.
+Those reports predate the current code and are not substitutes for a new run.
 
-Previous verified baseline: run [42662083139](https://github.com/MOT1209/KING-Rtest/actions/runs/42662083139)
-@ `0c40e28bc242` with 116 tests, before the Phase 0.2.1 lifecycle work.
+### 3.2 Current agent workspace — no .NET SDK
 
-### 3.2 Local workstation — no SDK
-
-The workstation used to author Phase 0.2 has **no .NET SDK installed** (`dotnet` and `msbuild` are not on `PATH`,
-and no SDK directory exists under `Program Files`, `ProgramData` or `%USERPROFILE%\.dotnet`). Every command above
-was attempted there and returned exit code `127` (`command not found`).
-
-| Stage | Local result |
-|---|---|
-| SDK information | **Not executable** (exit 127) |
-| Restore | **Not executable** (exit 127) |
-| Debug x64 build | **Not executable** (exit 127) |
-| Automated tests | **Not executed locally** — the counts above come from CI only |
-| Release x64 build | **Not executable** (exit 127) |
-| Workflow YAML syntax | **Verified locally** with a YAML parser: 1 job, 9 steps |
+The current Linux sandbox has no `dotnet` executable on `PATH` (`dotnet --info` cannot run). No restore, build, or test
+has been executed against the uncommitted changes in this branch. The app and target frameworks are Windows-specific,
+so the required validation is the Windows GitHub Actions workflow plus manual device checks.
 
 ### 3.3 Defects the first CI runs found (all fixed)
 
-None of these could have been discovered without executing the pipeline, which is why the phase stayed
-`PARTIALLY READY` until the run above went green.
+These are historical defects from the earlier phase and were found by executing Windows CI; this list is not a status
+claim about the current branch.
 
 | Failure | Root cause | Fix |
 |---|---|---|
@@ -120,38 +100,37 @@ The single workflow is **`.github/workflows/windows-build.yml`** (the previous f
 |---|---|
 | Name | `Windows Build & Test` |
 | Runner | `windows-latest` |
-| Triggers | `push` to `main`, `phase-*`, `repair/**`; `pull_request` to `main`; `workflow_dispatch` |
-| Permissions | `contents: read` only |
+| Triggers | Push to `main`, `phase-*`, `repair/**`, `ccr-*`, `arena/**`, and `v*` tags; pull requests to `main`; manual dispatch |
+| Permissions | Default `contents: read`; only the tag-gated release job receives `contents: write` |
 | Concurrency | one run per ref, `cancel-in-progress: true` |
-| Timeout | 60 minutes |
+| Timeout | 60 minutes for build/package; 15 minutes for release |
 | SDK install | `actions/setup-dotnet@v4` with `global-json-file: global.json` |
-| Artifacts | `trx-test-results` (uploaded even when tests fail), `kingrecorder-release-x64` (Release output) |
-| Retention | 14 days |
+| Artifacts | TRX reports; self-contained installer and portable ZIP on package runs |
+| Retention | 14 days for test reports; 30 days for package artifacts |
 
-Pipeline stages, in order: checkout → install SDK from `global.json` → `dotnet --info` / `--list-sdks` →
-`dotnet restore` → Debug x64 build → `dotnet test` (TRX) → Release x64 build → artifact uploads.
+Pipeline jobs: Windows restore → Debug x64 build → automated tests → Release x64 build; package job runs after successful
+build/tests; a separate release job runs only for valid `v<SemVer>` tag pushes. Checkout credentials are not persisted.
 
-The workflow is not configured with `continue-on-error` or `|| true`: any restore, build or test failure fails the
-job.
+The workflow is not configured with `continue-on-error` or `|| true`: any restore, build, test, or package failure fails
+its job. Only the release job can write repository contents.
 
-**Workflow run status: VERIFIED.** Run
-[42677180920](https://github.com/MOT1209/KING-Rtest/actions/runs/42677180920) completed with conclusion `success` on
-commit `9542c1b9a091`, including the Release x64 build. The earlier Phase 0.2 run
-([42662083139](https://github.com/MOT1209/KING-Rtest/actions/runs/42662083139), `0c40e28bc242`) is also green, and
-failing runs of the same workflow drove the fixes listed in §3.3.
+**Workflow status for this working tree: NOT YET VERIFIED.** The latest known successful remote run is
+[46636778178](https://github.com/MOT1209/KING-Rtest/actions/runs/46636778178) on parent commit
+`dbef522a0dd24427fc55678f6641f77b9f2d375c`. The local changes and updated workflow have not run in Windows CI. Pushes
+to `arena/**` now trigger the validation workflow; pull requests to `main` also run it.
 
 ---
 
 ## 5. Keeping the run verified
 
-1. Every push to `main`, `phase-*` or `repair/**`, and every pull request to `main`, runs the workflow. A red run is
-   a real failure: fix the cause, never add `continue-on-error`, `|| true`, or a suppression that hides it. If a
-   pushed branch produces **no** run, check `on.push.branches` before assuming the pipeline passed.
-2. Download `trx-test-results` after each run and confirm all five TRX files are present; a missing file means one
-   project did not execute.
-3. Record the run URL and commit SHA here (and in `docs/PHASE_0_2_IMPLEMENTATION_REPORT.md` §C) whenever the
-   baseline commit changes, so no document claims a green state for a commit that was never built.
-4. Pushing workflow files requires a credential with the `workflow` scope.
+1. Every push to `main`, `phase-*`, `repair/**`, `ccr-*`, or `arena/**`, and every pull request to `main`, runs the
+   validation job. Version tags also run build/package; only valid SemVer tags reach the release job. A red run is a
+   real failure: fix the cause, never add `continue-on-error`, `|| true`, or a suppression that hides it.
+2. Download the TRX artifact after each run and confirm all five test-project reports are present; a missing file means
+   one project did not execute.
+3. Record the run URL and commit SHA here whenever the baseline changes. Keep historical reports dated and do not imply
+   that a successful parent-commit run validates later source or workflow changes.
+4. GitHub requires workflow-update permission when pushing changes under `.github/workflows/`.
 
 ---
 
@@ -168,7 +147,6 @@ failing runs of the same workflow drove the fixes listed in §3.3.
 | `CS0718` "static types cannot be used as type arguments" | `ILogger<T>` where `T` is a `static class` | Stage C log; use `ILoggerFactory.CreateLogger("name")` for non-instantiable types |
 | Duplicate `Program`/`Main` | WinUI generated an entry point beside a hand-written one | Stage C log; define `DISABLE_XAML_GENERATED_MAIN` |
 | `TypeLoadException` at test time | a reference-type field on an unaligned explicit struct offset | Stage D log; project only the fields that are read |
-| CS0067 `event is never used` | warnings-as-errors with an event no implementation raises yet | Stage C log; both current cases carry a documented pragma until Phase 1/3 raise them |
 | Tests build but none discovered | test project not marked `IsTestProject`, or runner package missing | Stage D log; `xunit.runner.visualstudio` in each test project |
 | Only one TRX in artifacts | all projects wrote the same file name | Stage D log; use `--logger trx` so each project writes its own file |
 

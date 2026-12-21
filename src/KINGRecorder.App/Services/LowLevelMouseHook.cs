@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Runtime.InteropServices;
+using System.Threading;
 using Microsoft.Extensions.Logging;
 using KINGRecorder.Core.Interfaces;
 using KINGRecorder.Core.Models;
@@ -25,6 +26,7 @@ public sealed class LowLevelMouseHook : IMouseClickSource, IDisposable
     private readonly LinkedList<MouseClick> _clicks = new();
     private readonly HookProc _proc;
     private IntPtr _hook;
+    private int _captureEnabled;
 
     public LowLevelMouseHook(ILogger<LowLevelMouseHook> logger)
     {
@@ -66,9 +68,22 @@ public sealed class LowLevelMouseHook : IMouseClickSource, IDisposable
         }
     }
 
+    /// <summary>Controls whether click coordinates are retained; disabling also erases buffered locations.</summary>
+    public void SetCaptureEnabled(bool enabled)
+    {
+        lock (_sync)
+        {
+            Volatile.Write(ref _captureEnabled, enabled ? 1 : 0);
+            if (!enabled)
+            {
+                _clicks.Clear();
+            }
+        }
+    }
+
     private IntPtr OnMouse(int code, IntPtr message, IntPtr data)
     {
-        if (code >= 0)
+        if (code >= 0 && Volatile.Read(ref _captureEnabled) != 0)
         {
             var kind = message.ToInt32();
             if (kind is WmLButtonDown or WmRButtonDown)
@@ -76,10 +91,14 @@ public sealed class LowLevelMouseHook : IMouseClickSource, IDisposable
                 var info = Marshal.PtrToStructure<MsLlHookStruct>(data);
                 lock (_sync)
                 {
-                    _clicks.AddLast(new MouseClick(new Point(info.X, info.Y), SystemClock.Now, kind == WmRButtonDown));
-                    while (_clicks.Count > MaxClicks)
+                    // Re-check after taking the lock so disabling collection cannot leave a late click buffered.
+                    if (Volatile.Read(ref _captureEnabled) != 0)
                     {
-                        _clicks.RemoveFirst();
+                        _clicks.AddLast(new MouseClick(new Point(info.X, info.Y), SystemClock.Now, kind == WmRButtonDown));
+                        while (_clicks.Count > MaxClicks)
+                        {
+                            _clicks.RemoveFirst();
+                        }
                     }
                 }
             }
@@ -90,6 +109,7 @@ public sealed class LowLevelMouseHook : IMouseClickSource, IDisposable
 
     public void Dispose()
     {
+        SetCaptureEnabled(false);
         if (_hook != IntPtr.Zero)
         {
             UnhookWindowsHookEx(_hook);

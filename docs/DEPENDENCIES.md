@@ -1,53 +1,51 @@
-# KING RECORDER — Dependency Evaluation & Validation
+# KING RECORDER — Dependencies and Platform Targets
 
-This document records the official package and framework selections for **KING RECORDER v1.0.0**, based on Microsoft documentation, Long Term Support (LTS) policies, and performance requirements.
+**Last reviewed:** 2026-12-20. The version source of truth is `Directory.Packages.props`; platform targets are in
+`Directory.Build.props` and the Windows app project. Historical phase reports may contain older dependency versions and
+OS requirements.
 
----
+## Platform and SDK
 
-## 1. Core Framework & SDKs
+| Component | Current target | Notes |
+|---|---|---|
+| .NET SDK | `10.0.100` from `global.json` (`rollForward: latestMinor`) | All projects target .NET 10. |
+| Target framework | `net10.0-windows10.0.22621.0` | Shared by the solution projects. |
+| Minimum Windows | Windows 11 22H2, build `22621`, x64 | Project metadata, app manifest and installer minimum are aligned. Windows 10 and ARM64 are not supported targets. |
+| Windows App SDK | `1.5.240802000` | WinUI 3 application shell. |
+| Windows SDK BuildTools | `10.0.26100.1742` | XAML/native interop build tooling; this is the compile SDK, not the minimum runtime OS. |
 
-| Technology | Selected Version | Target Platform | License | Justification |
-|---|---|---|---|---|
-| **.NET SDK** | `.NET 10.0 LTS` | Windows 10 (19041+) / Windows 11 | MIT | Active Long Term Support release with C# 13 default support, enhanced RyuJIT code generation, and low-allocation Span/Memory primitives for real-time frame buffering. |
-| **Windows App SDK** | `1.5.240802000` | Windows 10/11 x64 | MIT | Modern native Windows UI and application lifecycle platform replacing legacy UWP and WPF. Delivers WinUI 3 with Mica/Acrylic materials. |
-| **Windows SDK BuildTools** | `10.0.26100.1742` | Windows 10 (19041+) / Windows 11 | Proprietary (MS) | Generates XAML markup compilers and WinRT projection stubs. Matches Directory.Packages.props. |
+## Centrally managed NuGet packages
 
----
+Versions below match `Directory.Packages.props` at the review date. Keep package references versionless in project files
+and update the central version when upgrading.
 
-## 2. NuGet Package Inventory
+| Package(s) | Version | Usage |
+|---|---:|---|
+| `CommunityToolkit.Mvvm` | `8.3.2` | Presentation ViewModels and source-generated commands/properties. |
+| `Microsoft.Extensions.DependencyInjection`, `.Abstractions` | `9.0.0` | Composition root and layer registrations. |
+| `Microsoft.Extensions.Logging`, `.Abstractions`, `.Console` | `9.0.0` | Structured logging and console provider. |
+| `Microsoft.WindowsAppSDK` | `1.5.240802000` | WinUI 3 and Windows App SDK runtime integration. |
+| `Microsoft.Windows.SDK.BuildTools` | `10.0.26100.1742` | Windows SDK headers, metadata and build tasks. |
+| `Vortice.Direct3D11`, `Vortice.DXGI`, `Vortice.MediaFoundation` | `3.8.3` | Direct3D/DXGI capture and Media Foundation encoding/editing interop. |
+| `NAudio.Core`, `NAudio.Wasapi` | `2.2.1` | WASAPI microphone and system-audio capture. |
+| `Microsoft.NET.Test.Sdk` | `17.11.1` | Test project runner integration. |
+| `xunit` | `2.9.2` | Unit test framework. |
+| `xunit.runner.visualstudio` | `2.8.2` | Visual Studio and `dotnet test` adapter. |
 
-### A. Presentation & Architecture
-- **`CommunityToolkit.Mvvm` (`8.3.2`)**:
-  - *License*: MIT
-  - *Usage*: High-performance source generators (`[ObservableProperty]`, `[RelayCommand]`) without runtime reflection overhead.
-- **`Microsoft.Extensions.DependencyInjection` (`9.0.0`)**:
-  - *License*: MIT
-  - *Usage*: Composition root in `Program.cs`, enforcing loose coupling and testability.
-- **`Microsoft.Extensions.Logging` & `Console` (`9.0.0`)**:
-  - *License*: MIT
-  - *Usage*: Structured diagnostic logging for Direct3D and WASAPI lifecycle events.
+## Media and performance expectations
 
-### B. Multimedia & Hardware Interop
-- **`SharpDX.Direct3D11` & `SharpDX.DXGI` (`4.2.0`)**:
-  - *License*: MIT
-  - *Usage*: Direct GPU texture creation, render target management, and shader pipeline binding for `Windows.Graphics.Capture`.
-  - *Note*: SharpDX is stable and zero-allocation. For future post-MVP releases, a migration path to `Vortice.Windows` or `CsWin32` is planned.
-- **`SharpDX.MediaFoundation` (`4.2.0`)**:
-  - *License*: MIT
-  - *Usage*: Hardware-accelerated H.264 video encoding and AAC audio encoding through `IMFSinkWriter`.
-- **`NAudio.Core` & `NAudio.Wasapi` (`2.2.1`)**:
-  - *License*: MIT
-  - *Usage*: Production-tested managed abstraction over Windows CoreAudio API and WASAPI Loopback client (`IMMDeviceEnumerator`, `IAudioClient`).
+- Video capture uses Windows.Graphics.Capture and Direct3D 11; audio capture uses WASAPI; recording and editing use
+  Windows Media Foundation. These paths require Windows and device/driver validation.
+- The encoder requests Media Foundation hardware transforms when available. An optional GPU-surface path can avoid a
+  CPU read-back, but is off by default, disabled while webcam/click overlays are active, and falls back to the CPU path
+  if setup fails.
+- Users cannot select vendor-specific NVENC, Quick Sync, or AMF modes; no such vendor selection is implemented.
+  Output dimensions follow the actual capture size; output-resolution presets are not exposed.
+- No supported-hardware throughput or power benchmarks are published. Do not infer 4K/60-fps performance from package
+  selection or from unit tests; test on the intended Windows hardware before making performance claims.
 
----
+## Validation boundary
 
-## 3. Platform & Hardware Compatibility Matrix
-
-- **Minimum Supported OS**: Windows 10 Version 2004 (Build 19041).
-- **Target OS**: Windows 11 Version 22H2 (Build 22621).
-- **Architecture**: `x64` (Primary) and `ARM64` (Native Surface Pro X/Copilot+ PCs). `x86` is legacy only.
-- **Hardware Acceleration**:
-  - NVIDIA NVENC (GeForce GTX 600+ / RTX series).
-  - Intel QuickSync Video (Intel Core 6th Gen+).
-  - AMD AMF (Radeon GCN+).
-  - Microsoft H.264 Software MFT (Universal CPU fallback).
+The automated tests exercise portable logic and fakes. They do not validate physical capture devices, audio endpoints,
+camera availability, Media Foundation codec support, GPU drivers, installation, or performance. See
+[`BUILD_VALIDATION.md`](BUILD_VALIDATION.md) for the latest known CI baseline and the outstanding manual checks.

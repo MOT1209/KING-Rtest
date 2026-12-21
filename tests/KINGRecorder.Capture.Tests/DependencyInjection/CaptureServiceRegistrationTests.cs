@@ -37,6 +37,14 @@ public class CaptureServiceRegistrationTests
     }
 
     [Fact]
+    public void AddKingRecorderCapture_RegistersAWindowBoundsAdapter()
+    {
+        using var provider = BuildProvider();
+
+        Assert.IsType<WindowBoundsProvider>(provider.GetRequiredService<IWindowBoundsProvider>());
+    }
+
+    [Fact]
     public void AddKingRecorderCapture_RegistersCaptureStateAsHonestlyIdle()
     {
         using var provider = BuildProvider();
